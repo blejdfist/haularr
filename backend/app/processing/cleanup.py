@@ -10,6 +10,7 @@ Rules:
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import shutil
 from dataclasses import dataclass, field
@@ -40,10 +41,10 @@ def _is_safe_to_delete(path: Path, allowed_roots: list[str]) -> bool:
             logger.warning("Refusing to delete symlink: %s", path)
             return False
 
-        # Check containment in allowed roots
+        # Check containment in allowed roots (never the root itself)
         for root in allowed_roots:
             root_resolved = Path(root).resolve()
-            if str(resolved).startswith(str(root_resolved)):
+            if resolved != root_resolved and resolved.is_relative_to(root_resolved):
                 return True
 
         logger.warning("Path %s not in any allowed root", path)
@@ -87,7 +88,7 @@ def cleanup_path_a(
     """
     result = CleanupResult(success=True)
 
-    target = Path(temp_dir) / _sanitize_dirname(release_name)
+    target = Path(temp_dir) / sanitize_dirname(release_name)
 
     if not target.exists():
         logger.info("Path A target does not exist, nothing to clean: %s", target)
@@ -135,7 +136,7 @@ def cleanup_path_b(
         logger.info("Skipping Path B cleanup — import not confirmed yet")
         return result
 
-    target = Path(completed_dir) / _sanitize_dirname(release_name)
+    target = Path(completed_dir) / sanitize_dirname(release_name)
 
     if not target.exists():
         return result
@@ -157,10 +158,16 @@ def cleanup_path_b(
     return result
 
 
-def _sanitize_dirname(name: str) -> str:
-    """Sanitize a release name for use as a directory."""
+def sanitize_dirname(name: str) -> str:
+    """Sanitize a release name for use as a directory name.
+
+    Never returns "" or dots-only: such names fall back to a deterministic
+    ``untitled-<hash>`` so temp/publish/cleanup paths agree and never equal their root.
+    """
     sanitized = name.replace("/", "_").replace("\\", "_").replace(":", "_")
     sanitized = sanitized.replace("<", "_").replace(">", "_").replace("|", "_")
     sanitized = sanitized.replace("?", "").replace("*", "").replace('"', "_")
-    sanitized = sanitized.strip(". ")
-    return sanitized[:200]
+    sanitized = sanitized.strip(". ")[:200].strip(". ")
+    if not sanitized:
+        return "untitled-" + hashlib.sha1(name.encode()).hexdigest()[:8]
+    return sanitized

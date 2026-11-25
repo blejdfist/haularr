@@ -15,13 +15,13 @@ from app.domain.models import RemoteFileDTO, SourceItemDTO, SourceStatus
 
 def test_sanitize_dirname():
     """Sanitized directory names don't contain dangerous characters."""
-    from app.jobs.runner import _sanitize_dirname
+    from app.processing.cleanup import sanitize_dirname
 
-    assert _sanitize_dirname("Test.Show.S01E01") == "Test.Show.S01E01"
-    assert _sanitize_dirname("../escape") == "_escape"  # No path traversal — dots stripped
-    assert ".." not in _sanitize_dirname("../escape")  # No directory traversal possible
-    assert _sanitize_dirname("test:name") == "test_name"
-    assert _sanitize_dirname("") == ""
+    assert sanitize_dirname("Test.Show.S01E01") == "Test.Show.S01E01"
+    assert sanitize_dirname("../escape") == "_escape"  # No path traversal — dots stripped
+    assert ".." not in sanitize_dirname("../escape")  # No directory traversal possible
+    assert sanitize_dirname("test:name") == "test_name"
+    assert sanitize_dirname("").startswith("untitled-")  # never empty: would be the root
 
 
 def test_path_mapping_resolution():

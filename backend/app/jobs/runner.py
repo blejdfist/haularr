@@ -21,6 +21,7 @@ from app.database.repositories import JobRepository
 from app.database.session import get_session_factory
 from app.domain.models import EligibilityStatus, JobStage, StageRunStatus, TransferStatus
 from app.logging_buffer import job_name
+from app.processing.cleanup import sanitize_dirname
 from app.processing.publication import long_path, plain_path
 from app.security import decrypt_secret
 from app.settings import Settings
@@ -398,7 +399,7 @@ class JobRunner:
         # Use the transfer adapter to download files to Path A
         # Mirror the remote item: a single-file torrent is just that file in the
         # in-progress folder, a multi-file one is its folder.
-        local_base = Path(temp_dir) / _sanitize_dirname(item.title)
+        local_base = Path(temp_dir) / sanitize_dirname(item.title)
         single = len(manifest) == 1 and manifest[0].relative_path == item.title
 
         bytes_done = 0
@@ -812,7 +813,7 @@ class JobRunner:
 
             # The ready path is the published directory in Path B
             completed_dir = config.get("completed_directory", "/tmp")
-            sanitized_title = _sanitize_dirname(item_title_from_job(job))
+            sanitized_title = sanitize_dirname(item_title_from_job(job))
             ready_path = _library_path(
                 str(Path(completed_dir) / sanitized_title),
                 (library.options_json or {}).get("path_mappings"),
@@ -910,7 +911,7 @@ class JobRunner:
             )
 
             completed_dir = config.get("completed_directory", "/tmp")
-            sanitized_title = _sanitize_dirname(item_title_from_job(job))
+            sanitized_title = sanitize_dirname(item_title_from_job(job))
             ready_path = _library_path(
                 str(Path(completed_dir) / sanitized_title),
                 (library.options_json or {}).get("path_mappings"),
@@ -1157,17 +1158,6 @@ def _rejection_summary(inspection: Any, ready_path: str) -> str:
     return f"All import candidates were rejected: {reasons}"
 
 
-def _sanitize_dirname(name: str) -> str:
-    """Sanitize a release name for use as a directory name."""
-    # Remove illegal characters for most filesystems
-    sanitized = name.replace("/", "_").replace("\\", "_").replace(":", "_")
-    sanitized = sanitized.replace("<", "_").replace(">", "_").replace("|", "_")
-    sanitized = sanitized.replace("?", "").replace("*", "").replace('"', "_")
-    # Remove leading/trailing whitespace and dots
-    sanitized = sanitized.strip(". ")
-    return sanitized[:200]  # Limit length
-
-
 def _library_path(path: str, mappings: list[dict] | None) -> str:
     """Translate a local path into the path the library sees, e.g. Sonarr in a container:
     D:\\Temp\\downloads\\tv\\X.mkv -> /downloads/tv/X.mkv for {local_prefix: D:\\Temp\\downloads,
@@ -1189,7 +1179,7 @@ def _library_path(path: str, mappings: list[dict] | None) -> str:
 def _item_path(job: Any) -> Path:
     """The item as downloaded into the in-progress folder: one file or one folder."""
     temp_dir = job.config_snapshot_json.get("temporary_directory", "/tmp")
-    return Path(temp_dir) / _sanitize_dirname(item_title_from_job(job))
+    return Path(temp_dir) / sanitize_dirname(item_title_from_job(job))
 
 
 def item_title_from_job(job: Any) -> str:
