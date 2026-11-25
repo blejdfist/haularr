@@ -10,6 +10,8 @@ Security:
 from __future__ import annotations
 
 import logging
+import secrets
+import shutil
 import subprocess
 import zipfile
 from dataclasses import dataclass, field
@@ -78,7 +80,7 @@ def _validate_archive_path(path: str, base_dir: Path) -> Path:
     try:
         target_resolved = target.resolve()
         base_resolved = base_dir.resolve()
-        if not str(target_resolved).startswith(str(base_resolved)):
+        if not target_resolved.is_relative_to(base_resolved):
             raise ValueError(f"Path traversal detected: {path}")
     except Exception:
         raise ValueError(f"Unsafe path in archive: {path}")
@@ -161,47 +163,83 @@ def extract_zip(archive_path: Path, dest_dir: Path) -> ExtractionResult:
     return result
 
 
+def _check_extracted_tree(staging: Path) -> str:
+    """Return an error if an external extractor left links, escapes or too much in ``staging``."""
+    base = staging.resolve()
+    count = 0
+    total = 0
+    for f in staging.rglob("*"):
+        if f.is_symlink() or not f.resolve().is_relative_to(base):
+            return f"Link or path escape in extracted data: {f.name}"
+        if f.is_file():
+            count += 1
+            total += f.stat().st_size
+            if count > MAX_FILE_COUNT:
+                return f"Too many files in archive (limit: {MAX_FILE_COUNT})"
+            if total > MAX_TOTAL_EXPANDED_BYTES:
+                return "Total expanded size exceeds limit"
+    return ""
+
+
+def _merge_staged(staging: Path, dest_dir: Path, result: ExtractionResult) -> None:
+    """Move validated staged files into ``dest_dir`` and record them."""
+    for f in sorted(staging.rglob("*")):
+        if f.is_file():
+            rel = f.relative_to(staging)
+            (dest_dir / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(f), str(dest_dir / rel))
+            result.extracted_files.append(str(rel))
+
+
 def extract_rar(archive_path: Path, dest_dir: Path) -> ExtractionResult:
     """Extract a RAR archive using the unrar or 7z command."""
     dest_dir.mkdir(parents=True, exist_ok=True)
     result = ExtractionResult(success=True)
 
-    # Try unrar first, then 7z
+    # Extract into a fresh staging dir, validate it, then merge: a bad archive never
+    # touches (or gets cleaned out of) the release folder itself.
+    # Not mkdtemp: it makes an owner-only folder, and on Windows moved files keep that ACL.
+    staging = dest_dir / f".haularr-extract-{secrets.token_hex(8)}"
+    staging.mkdir()
     extractors = [
-        (["unrar", "x", "-y", "-o+", "-p-", str(archive_path), str(dest_dir) + "/"], "unrar"),
-        (["7z", "x", "-y", "-p", str(archive_path), f"-o{dest_dir}"], "7z"),
+        (["unrar", "x", "-y", "-o+", "-p-", str(archive_path), str(staging) + "/"], "unrar"),
+        (["7z", "x", "-y", "-p", str(archive_path), f"-o{staging}"], "7z"),
     ]
-
-    for cmd, name in extractors:
-        try:
-            proc = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=4 * 3600,  # a 80 GB remux to a slow disk takes well over 10 minutes
-            )
-            if proc.returncode == 0:
-                # List extracted files
-                for f in dest_dir.rglob("*"):
-                    if f.is_file() and f != archive_path:
-                        result.extracted_files.append(str(f.relative_to(dest_dir)))
-                return result
-            elif proc.returncode == 11:
-                # Password protected
+    try:
+        for cmd, name in extractors:
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=4 * 3600,  # a 80 GB remux to a slow disk takes well over 10 minutes
+                )
+                if proc.returncode == 0:
+                    error = _check_extracted_tree(staging)
+                    if error:
+                        result.success = False
+                        result.error = error
+                    else:
+                        _merge_staged(staging, dest_dir, result)
+                    return result
+                elif proc.returncode == 11:
+                    # Password protected
+                    result.success = False
+                    result.error = "Archive is password-protected"
+                    return result
+            except FileNotFoundError:
+                continue
+            except subprocess.TimeoutExpired:
                 result.success = False
-                result.error = "Archive is password-protected"
+                result.error = "Extraction timed out"
                 return result
-        except FileNotFoundError:
-            continue
-        except subprocess.TimeoutExpired:
-            result.success = False
-            result.error = "Extraction timed out"
-            return result
 
-    result.success = False
-    result.error = "No RAR extractor available (unrar or 7z not found)"
-    return result
+        result.success = False
+        result.error = "No RAR extractor available (unrar or 7z not found)"
+        return result
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 def extract_archive(archive_path: Path, dest_dir: Path) -> ExtractionResult:
