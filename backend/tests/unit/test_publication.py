@@ -11,7 +11,6 @@ import os
 from pathlib import Path
 
 import pytest
-
 from app.processing.publication import publish_item
 
 LONG = (
