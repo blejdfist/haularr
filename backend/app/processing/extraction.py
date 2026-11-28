@@ -35,12 +35,27 @@ class ExtractionResult:
     warnings: list[str] = field(default_factory=list)
 
 
+STAGING_PREFIX = ".haularr-extract-"
+
+
+def in_staging(path: Path) -> bool:
+    """True if any part of ``path`` is an extraction staging folder."""
+    return any(part.startswith(STAGING_PREFIX) for part in path.parts)
+
+
+def remove_stale_staging(local_dir: Path) -> None:
+    """Delete staging folders a crashed extraction left behind (partial, unvalidated data)."""
+    for d in sorted(local_dir.rglob(STAGING_PREFIX + "*")):
+        if d.is_dir() and not d.is_symlink():
+            shutil.rmtree(d, ignore_errors=True)
+
+
 def detect_archives(local_dir: Path) -> list[Path]:
     """Find archive files that should be extracted."""
     archives = []
 
     for f in sorted(local_dir.rglob("*")):
-        if not f.is_file():
+        if not f.is_file() or in_staging(f.relative_to(local_dir)):
             continue
         ext = f.suffix.lower()
 
@@ -199,7 +214,7 @@ def extract_rar(archive_path: Path, dest_dir: Path) -> ExtractionResult:
     # Extract into a fresh staging dir, validate it, then merge: a bad archive never
     # touches (or gets cleaned out of) the release folder itself.
     # Not mkdtemp: it makes an owner-only folder, and on Windows moved files keep that ACL.
-    staging = dest_dir / f".haularr-extract-{secrets.token_hex(8)}"
+    staging = dest_dir / f"{STAGING_PREFIX}{secrets.token_hex(8)}"
     staging.mkdir()
     extractors = [
         (["unrar", "x", "-y", "-o+", "-p-", str(archive_path), str(staging) + "/"], "unrar"),

@@ -634,7 +634,11 @@ class JobRunner:
 
     async def _stage_extract(self, job: Any, stage_run_id: str) -> StageResult:
         """Extract archives (ZIP, RAR, multipart RAR) safely."""
-        from app.processing.extraction import detect_archives, extract_archive
+        from app.processing.extraction import (
+            detect_archives,
+            extract_archive,
+            remove_stale_staging,
+        )
 
         local_dir = long_path(_item_path(job))
         if not local_dir.exists():
@@ -647,6 +651,7 @@ class JobRunner:
         if local_dir.is_file():
             return StageResult(StageRunStatus.SKIPPED)
 
+        remove_stale_staging(local_dir)  # leftovers of a crashed extraction
         archives = detect_archives(local_dir)
         if not archives:
             return StageResult(StageRunStatus.SKIPPED)

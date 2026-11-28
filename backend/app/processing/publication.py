@@ -49,7 +49,7 @@ def publish_item(item: Path, completed_dir: str, downloaded: set[str]) -> Public
     ``downloaded``: paths of the downloaded files relative to A, '/'-separated
     (e.g. ``"Rel/rel.rar"``); used to tell extracted files from downloaded ones.
     """
-    from app.processing.extraction import detect_archives
+    from app.processing.extraction import detect_archives, in_staging
 
     src, dest_root = long_path(item), long_path(completed_dir)
     target = dest_root / src.name
@@ -60,7 +60,9 @@ def publish_item(item: Path, completed_dir: str, downloaded: set[str]) -> Public
             extracted = [
                 f
                 for f in sorted(src.rglob("*"))
-                if f.is_file() and f.relative_to(src.parent).as_posix() not in downloaded
+                if f.is_file()
+                and not in_staging(f.relative_to(src))
+                and f.relative_to(src.parent).as_posix() not in downloaded
             ]
             if not extracted:
                 if target.exists():  # already moved by an earlier attempt

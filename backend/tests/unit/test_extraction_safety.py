@@ -111,3 +111,31 @@ def test_rar_staging_keeps_normal_permissions(tmp_path, monkeypatch):
     assert _permissions(dest / "ok.mkv") == _permissions(dest / "plain.mkv")
     if os.name != "nt":
         assert staged == [_permissions(dest / "plain")]
+
+
+def test_stale_staging_ignored_removed_and_not_published(tmp_path):
+    from app.processing.publication import publish_item
+
+    item = tmp_path / "A" / "Rel"
+    item.mkdir(parents=True)
+    with zipfile.ZipFile(item / "x.zip", "w") as zf:
+        zf.writestr("movie.mkv", "v")
+    stale = item / ".haularr-extract-abc"
+    stale.mkdir()
+    (stale / "junk.rar").write_text("half")
+    (stale / "partial.mkv").write_text("half")
+
+    assert extraction.detect_archives(item) == [item / "x.zip"]
+    extraction.remove_stale_staging(item)
+    assert not stale.exists()
+
+    # even if it were still there, publication skips it
+    stale.mkdir()
+    (stale / "partial.mkv").write_text("half")
+    assert extraction.extract_zip(item / "x.zip", item).success
+    out = tmp_path / "B"
+    out.mkdir()
+    res = publish_item(item, str(out), {"Rel/x.zip"})
+    assert res.success
+    assert (out / "Rel" / "movie.mkv").exists()
+    assert not (out / "Rel" / ".haularr-extract-abc").exists()
