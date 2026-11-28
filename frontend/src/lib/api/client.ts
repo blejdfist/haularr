@@ -199,8 +199,12 @@ function qs(params: Record<string, string | number | undefined>): string {
 
 // API endpoints
 export const endpoints = {
-  health: () =>
-    api.get<{ status: 'healthy' | 'degraded'; database: 'ok' | 'error'; version: string }>('/health'),
+  // Not apiFetch: a degraded backend answers 503 with the same body, which the UI shows.
+  health: async (): Promise<{ status: 'healthy' | 'degraded'; database: 'ok' | 'error'; version: string }> => {
+    const response = await fetch(`${API_BASE}/health`);
+    if (!response.ok && response.status !== 503) throw new Error(`HTTP ${response.status}`);
+    return response.json();
+  },
   filesystem: {
     browse: (path: string = '') => api.get<DirectoryListing>(`/filesystem${qs({ path })}`),
   },

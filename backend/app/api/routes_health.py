@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 
 from app import __version__
 
@@ -10,7 +10,7 @@ health_router = APIRouter(tags=["system"])
 
 
 @health_router.get("/health")
-async def health(request: Request) -> dict:
+async def health(request: Request, response: Response) -> dict:
     """Liveness/readiness check. The only API route that needs no token (container healthcheck)."""
     settings = request.app.state.settings
 
@@ -26,6 +26,7 @@ async def health(request: Request) -> dict:
             await conn.execute(text("SELECT 1"))
     except Exception:
         db_ok = False
+        response.status_code = 503  # the container healthcheck only reads the status
 
     return {
         "status": "healthy" if db_ok else "degraded",
