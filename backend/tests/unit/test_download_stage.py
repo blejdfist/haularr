@@ -9,6 +9,7 @@ import pytest
 from app.database.models import Job, JobFile, TransferEndpoint, TransferInstance
 from app.database.session import get_session_factory
 from app.domain.models import RemoteFileDTO, RemoteManifest, StageRunStatus, TransferResult
+from app.task_runner import pools, runner
 from sqlalchemy import select
 
 from tests.unit.test_waiting_fetch import _job
@@ -39,7 +40,8 @@ def stage(app, settings, tmp_path, monkeypatch, hidden):
     calls = []
     names = ["a.mkv"]
 
-    async def fake_transfer(self, remote_file, remote_base_path, destination_part_path, **kw):
+    @runner.task(pool=pools.download)
+    def fake_transfer(self, remote_file, remote_base_path, destination_part_path, **kw):
         calls.append(remote_file.relative_path)
         Path(destination_part_path).write_bytes(DATA)
         return TransferResult(success=True, bytes_transferred=len(DATA), endpoint_name="h")
@@ -225,22 +227,25 @@ async def test_every_expected_file_is_listed_with_its_own_status(stage, settings
     setup, run, _, _, names = stage
     names[:] = ["a.mkv", "b.mkv", "c.mkv"]
     job_id = await setup()
-    seen_during_a = {}
 
-    async def transfer(self, remote_file, remote_base_path, destination_part_path, **kw):
+    @runner.task(pool=pools.download)
+    def transfer(self, remote_file, remote_base_path, destination_part_path, **kw):
         if remote_file.relative_path == "a.mkv":
-            seen_during_a.update(
-                {f.remote_relpath: f.transfer_status for f in await _files(settings, job_id)}
-            )
             Path(destination_part_path).write_bytes(DATA)
             return TransferResult(success=True, bytes_transferred=len(DATA), endpoint_name="h")
-        return TransferResult(success=False, bytes_transferred=0, endpoint_name="h", error="boom")
+        yield 5, len(DATA)
+        return TransferResult(success=False, bytes_transferred=5, endpoint_name="h", error="boom")
 
     monkeypatch.setattr(FTPSAdapter, "transfer_file", transfer)
     assert (await run()).status == StageRunStatus.FAILED
 
-    # All files exist before the first transfer finishes; the active one is marked.
-    assert seen_during_a == {"a.mkv": "in_progress", "b.mkv": "pending", "c.mkv": "pending"}
+    # Yielded progress reaches the job (finished files plus this one) and the file row.
+    async with get_session_factory(settings)() as session:
+        assert (await session.get_one(Job, job_id)).download_bytes_done == len(DATA) + 5
+    assert {f.remote_relpath: f.bytes_received for f in await _files(settings, job_id)}[
+        "b.mkv"
+    ] == 5
+
     after = {f.remote_relpath: f.transfer_status for f in await _files(settings, job_id)}
     assert after == {"a.mkv": "completed", "b.mkv": "failed", "c.mkv": "pending"}
 

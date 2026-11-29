@@ -1,6 +1,6 @@
 """Explicit FTPS Transfer Adapter.
 
-Uses ftplib (stdlib) wrapped in anyio.to_thread for async compatibility.
+Uses ftplib (stdlib); each operation runs as a task in a pool (app.task_runner).
 All connections use TLS for control and data channels (AUTH TLS explicit).
 Never falls back to cleartext FTP.
 
@@ -21,12 +21,9 @@ import contextlib
 import logging
 import os
 import ssl
-import threading
-from collections.abc import Callable
+from collections.abc import Generator
 from datetime import UTC, datetime
 from ftplib import FTP_TLS, error_perm
-
-import anyio
 
 from app.domain.models import (
     RemoteFileDTO,
@@ -34,6 +31,7 @@ from app.domain.models import (
     SourceItemDTO,
     TransferResult,
 )
+from app.task_runner import pools, runner
 
 logger = logging.getLogger(__name__)
 
@@ -62,38 +60,52 @@ class FTPSAdapter:
         self._tls_verify = tls_verify
 
     def _connect(self) -> FTP_TLS:
-        """Create and authenticate an FTPS connection (blocking, run in thread)."""
+        """Create and authenticate an FTPS connection (blocking, call from a task)."""
         ctx = ssl.create_default_context()
         if not self._tls_verify:
             ctx.check_hostname = False
             ctx.verify_mode = ssl.CERT_NONE
 
         ftp = FTP_TLS(timeout=self._timeout, context=ctx)
-        ftp.connect(self._host, self._port, timeout=self._timeout)  # FTP_TLS(host=...) ignores port
-        ftp.login(self._username, self._password)
-        ftp.prot_p()  # Protect data channel (PBSZ 0, PROT P)
-        ftp.set_pasv(self._passive)
-        ftp.voidcmd("TYPE I")  # binary; servers refuse SIZE in ASCII mode ("550 SIZE not allowed")
+        try:
+            # FTP_TLS(host=...) ignores port
+            ftp.connect(self._host, self._port, timeout=self._timeout)
+            ftp.login(self._username, self._password)
+            ftp.prot_p()  # Protect data channel (PBSZ 0, PROT P)
+            ftp.set_pasv(self._passive)
+            # binary; servers refuse SIZE in ASCII mode ("550 SIZE not allowed")
+            ftp.voidcmd("TYPE I")
+        except BaseException:
+            ftp.close()
+            raise
         return ftp
 
-    async def test_connection(self) -> dict:
-        def _test() -> dict:
-            try:
-                ftp = self._connect()
-                welcome = ftp.getwelcome()
-                ftp.quit()
-                return {
-                    "ok": True,
-                    "adapter": "ftps",
-                    "host": self._host,
-                    "port": self._port,
-                    "welcome": welcome[:200],
-                    "tls": "explicit",
-                }
-            except Exception as exc:
-                return {"ok": False, "error": str(exc), "adapter": "ftps"}
+    @contextlib.contextmanager
+    def _session(self) -> Generator[FTP_TLS]:
+        """A connection that is closed again, however the block ends."""
+        ftp = self._connect()
+        try:
+            yield ftp
+        finally:
+            with contextlib.suppress(Exception):
+                ftp.quit()  # a server dropping on QUIT does not fail the operation
+            ftp.close()  # quit() leaves the socket open when it raises
 
-        return await anyio.to_thread.run_sync(_test)
+    @runner.task(pool=pools.quick)
+    def test_connection(self) -> dict:
+        try:
+            with self._session() as ftp:
+                welcome = ftp.getwelcome()
+            return {
+                "ok": True,
+                "adapter": "ftps",
+                "host": self._host,
+                "port": self._port,
+                "welcome": welcome[:200],
+                "tls": "explicit",
+            }
+        except Exception as exc:
+            return {"ok": False, "error": str(exc), "adapter": "ftps"}
 
     def _resolve_remote_path(
         self,
@@ -110,7 +122,8 @@ class FTPSAdapter:
         # Fallback: join base and relpath
         return f"{remote_base.rstrip('/')}/{relpath}".replace("//", "/")
 
-    async def inspect(
+    @runner.task(pool=pools.quick)
+    def inspect(
         self,
         source_item: SourceItemDTO,
         file_manifest: list[RemoteFileDTO],
@@ -120,57 +133,48 @@ class FTPSAdapter:
         source_prefixes = [m.get("source_prefix", "") for m in (path_mappings or [])]
         remote_prefixes = [m.get("remote_prefix", "") for m in (path_mappings or [])]
 
-        def _inspect() -> list[RemoteFileDTO]:
-            ftp = self._connect()
-            found = []
-            try:
-                for f in file_manifest:
-                    remote_path = self._resolve_remote_path(
-                        source_item.remote_base_path,
-                        source_prefixes,
-                        remote_prefixes,
-                        f.relative_path,
-                    )
-                    try:
-                        size = ftp.size(remote_path)
-                        if size is not None and size == f.size_bytes:
-                            found.append(f)
-                        elif size is not None:
-                            # Size mismatch — still include but flag
-                            logger.warning(
-                                "Size mismatch for %s: expected %d got %d",
-                                remote_path,
-                                f.size_bytes,
-                                size,
-                            )
-                            found.append(f)
-                    except error_perm as exc:  # usually not found; log so other refusals show up
-                        logger.info("inspect: %s: %s", remote_path, exc)
-                    except Exception as exc:
-                        logger.debug("inspect: error checking %s: %s", remote_path, exc)
-            finally:
-                with contextlib.suppress(Exception):
-                    ftp.quit()
-            return found
-
-        files = await anyio.to_thread.run_sync(_inspect)
+        found = []
+        with self._session() as ftp:
+            for f in file_manifest:
+                remote_path = self._resolve_remote_path(
+                    source_item.remote_base_path,
+                    source_prefixes,
+                    remote_prefixes,
+                    f.relative_path,
+                )
+                try:
+                    size = ftp.size(remote_path)
+                    if size is not None and size == f.size_bytes:
+                        found.append(f)
+                    elif size is not None:
+                        # Size mismatch — still include but flag
+                        logger.warning(
+                            "Size mismatch for %s: expected %d got %d",
+                            remote_path,
+                            f.size_bytes,
+                            size,
+                        )
+                        found.append(f)
+                except error_perm as exc:  # usually not found; log so other refusals show up
+                    logger.info("inspect: %s: %s", remote_path, exc)
+                except Exception as exc:
+                    logger.debug("inspect: error checking %s: %s", remote_path, exc)
         return RemoteManifest(
             endpoint_name=self._host,
-            files=files,
+            files=found,
             checked_at=datetime.now(UTC),
         )
 
-    async def transfer_file(
+    @runner.task(pool=pools.download)
+    def transfer_file(
         self,
         remote_file: RemoteFileDTO,
         remote_base_path: str,
         destination_part_path: str,
         resume_offset: int = 0,
-        progress_callback: Callable[[int, int], None] | None = None,
-        cancellation_token: anyio.CancelScope | None = None,
         path_mappings: list[dict[str, str]] | None = None,
-    ) -> TransferResult:
-        """Transfer a single file via FTPS with resume support."""
+    ) -> Generator[tuple[int, int], None, TransferResult]:
+        """Transfer a single file via FTPS with resume support, yielding (received, total)."""
         source_prefixes = [m.get("source_prefix", "") for m in (path_mappings or [])]
         remote_prefixes = [m.get("remote_prefix", "") for m in (path_mappings or [])]
 
@@ -183,100 +187,50 @@ class FTPSAdapter:
 
         total_size = remote_file.size_bytes
         bytes_transferred = resume_offset
-        # Set when the awaiting task is cancelled: the thread stops at the next block.
-        abort = threading.Event()
-
-        def _check_abort() -> None:
-            if abort.is_set():
-                raise RuntimeError("transfer aborted")
-
-        def _transfer() -> TransferResult:
-            # resume_offset is reassigned below on restart; without nonlocal it
-            # becomes a local and every read before that raises UnboundLocalError.
-            nonlocal bytes_transferred, resume_offset
-            try:
-                ftp = self._connect()
-                try:
-                    # Ensure parent dir exists locally
-                    os.makedirs(os.path.dirname(destination_part_path), exist_ok=True)
-
-                    # Check resume: validate local .part size
-                    if resume_offset > 0 and os.path.exists(destination_part_path):
-                        local_size = os.path.getsize(destination_part_path)
-                        if local_size != resume_offset:
-                            logger.warning(
-                                "Resume offset mismatch: expected %d, local %d — restarting",
-                                resume_offset,
-                                local_size,
-                            )
-                            resume_offset = 0
-                            bytes_transferred = 0
-
-                    mode = "ab" if resume_offset > 0 else "wb"
-
-                    with open(destination_part_path, mode) as f:
-
-                        def _callback(block: bytes) -> None:
-                            nonlocal bytes_transferred
-                            _check_abort()
-                            f.write(block)
-                            bytes_transferred += len(block)
-                            if progress_callback:
-                                progress_callback(bytes_transferred, total_size)
-
-                        if resume_offset > 0:
-                            ftp.voidcmd("TYPE I")  # Binary mode
-                            # Use REST command for resume
-                            sock = ftp.transfercmd(
-                                f"RETR {remote_path}",
-                                rest=resume_offset,
-                            )
-                            if sock is None:
-                                raise RuntimeError("FTP data connection failed")
-                            try:
-                                while True:
-                                    _check_abort()
-                                    data = sock.recv(65536)
-                                    if not data:
-                                        break
-                                    f.write(data)
-                                    bytes_transferred += len(data)
-                                    if progress_callback:
-                                        progress_callback(bytes_transferred, total_size)
-                            finally:
-                                sock.close()
-                                ftp.voidresp()
-                        else:
-                            ftp.voidcmd("TYPE I")
-                            ftp.retrbinary(
-                                f"RETR {remote_path}",
-                                _callback,
-                                blocksize=65536,
-                            )
-
-                    return TransferResult(
-                        success=True,
-                        bytes_transferred=bytes_transferred - resume_offset,
-                        resumed_from=resume_offset,
-                        endpoint_name=self._host,
-                    )
-                finally:
-                    with contextlib.suppress(Exception):
-                        ftp.quit()
-            except Exception as exc:
-                logger.error("FTPS transfer failed for %s: %s", remote_path, exc)
-                return TransferResult(
-                    success=False,
-                    bytes_transferred=bytes_transferred - resume_offset,
-                    resumed_from=resume_offset,
-                    error=str(exc),
-                    endpoint_name=self._host,
-                )
 
         try:
-            # abandon_on_cancel: return to the caller at once (pause, shutdown); the abort
-            # flag then ends the thread within one block instead of after the whole file.
-            return await anyio.to_thread.run_sync(_transfer, abandon_on_cancel=True)
-        except anyio.get_cancelled_exc_class():
-            abort.set()
-            raise
+            with self._session() as ftp:
+                # Ensure parent dir exists locally
+                os.makedirs(os.path.dirname(destination_part_path), exist_ok=True)
+
+                # Check resume: validate local .part size
+                if resume_offset > 0 and os.path.exists(destination_part_path):
+                    local_size = os.path.getsize(destination_part_path)
+                    if local_size != resume_offset:
+                        logger.warning(
+                            "Resume offset mismatch: expected %d, local %d — restarting",
+                            resume_offset,
+                            local_size,
+                        )
+                        resume_offset = 0
+                        bytes_transferred = 0
+
+                mode = "ab" if resume_offset > 0 else "wb"
+
+                with open(destination_part_path, mode) as f:
+                    ftp.voidcmd("TYPE I")  # Binary mode
+                    # rest (REST command) resumes; None fetches the whole file
+                    with ftp.transfercmd(f"RETR {remote_path}", rest=resume_offset or None) as conn:
+                        while data := conn.recv(65536):
+                            f.write(data)
+                            bytes_transferred += len(data)
+                            yield bytes_transferred, total_size
+                        if isinstance(conn, ssl.SSLSocket):
+                            conn.unwrap()  # TLS shutdown, as ftplib.retrbinary does
+                    ftp.voidresp()
+
+                return TransferResult(
+                    success=True,
+                    bytes_transferred=bytes_transferred - resume_offset,
+                    resumed_from=resume_offset,
+                    endpoint_name=self._host,
+                )
+        except Exception as exc:
+            logger.error("FTPS transfer failed for %s: %s", remote_path, exc)
+            return TransferResult(
+                success=False,
+                bytes_transferred=bytes_transferred - resume_offset,
+                resumed_from=resume_offset,
+                error=str(exc),
+                endpoint_name=self._host,
+            )

@@ -7,7 +7,7 @@ to the UI via the ``/logs`` API endpoint.
 
 The buffer is bounded (a ``deque`` with ``maxlen``) so memory stays constant
 regardless of uptime. It is thread-safe; log records may originate from worker
-threads (``asyncio.to_thread``) and uvicorn's access logs.
+task threads and uvicorn's access logs.
 """
 
 from __future__ import annotations

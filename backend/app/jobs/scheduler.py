@@ -17,6 +17,7 @@ from app.database.repositories import JobRepository
 from app.database.session import get_session_factory
 from app.domain.models import JobStage, JobStatus, StageRunStatus
 from app.settings import Settings
+from app.task_runner import pools
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +94,7 @@ class JobScheduler:
             JobStage.IMPORT.value: StageSemaphore(self.settings.max_concurrent_import_jobs),
             JobStage.CLEANUP.value: StageSemaphore(10),  # Lightweight
         }
+        self._apply_task_limits()
 
     def update_concurrency_limits(self) -> None:
         """Apply live limits while preserving occupied slots."""
@@ -106,6 +108,10 @@ class JobScheduler:
         for stage, limit in stages.items():
             if stage in self._stage_semaphores:
                 self._stage_semaphores[stage].set_limit(limit)
+        self._apply_task_limits()
+
+    def _apply_task_limits(self) -> None:
+        pools.download.set_limit(self.settings.max_concurrent_download_jobs)
 
     @property
     def active_download_count(self) -> int:

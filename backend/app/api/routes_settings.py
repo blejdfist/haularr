@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 router = APIRouter(tags=["system"])
 
@@ -21,7 +21,7 @@ class SettingsResponse(BaseModel):
 
 
 class SettingsPatch(BaseModel):
-    max_concurrent_download_jobs: int | None = None
+    max_concurrent_download_jobs: int | None = Field(None, ge=1)
     max_concurrent_verify_jobs: int | None = None
     max_concurrent_extract_jobs: int | None = None
     max_concurrent_publish_jobs: int | None = None

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Any, Protocol
+from collections.abc import Awaitable
+from typing import Protocol
 
-from app.domain.models import RemoteFileDTO, RemoteManifest, SourceItemDTO, TransferResult
+from app.domain.models import RemoteFileDTO, RemoteManifest, SourceItemDTO
+from app.tasks import TaskHandle
 
 
 class TransferAdapter(Protocol):
@@ -13,28 +14,29 @@ class TransferAdapter(Protocol):
 
     transfer_id: str
 
-    async def test_connection(self) -> dict:
+    def test_connection(self) -> Awaitable[dict]:
         """Test connectivity; return {'ok': True, ...}."""
         ...
 
-    async def inspect(
+    def inspect(
         self,
         source_item: SourceItemDTO,
         file_manifest: list[RemoteFileDTO],
         path_mappings: list[dict[str, str]] | None = None,
-    ) -> RemoteManifest:
+    ) -> Awaitable[RemoteManifest]:
         """Confirm which files are available on the remote endpoint and their sizes."""
         ...
 
-    async def transfer_file(
+    def transfer_file(
         self,
         remote_file: RemoteFileDTO,
         remote_base_path: str,
         destination_part_path: str,
         resume_offset: int = 0,
-        progress_callback: Callable[[int, int], None] | None = None,
-        cancellation_token: Any | None = None,
         path_mappings: list[dict[str, str]] | None = None,
-    ) -> TransferResult:
-        """Transfer a single file, supporting resume from offset."""
+    ) -> TaskHandle:
+        """Transfer a single file, supporting resume from offset.
+
+        The handle's progress is (received, total); its result is a TransferResult.
+        """
         ...

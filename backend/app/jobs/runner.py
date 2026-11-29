@@ -443,9 +443,6 @@ class JobRunner:
                 transfer_id, transfer.adapter_type, transfer_config
             )
 
-            # The callback runs in the transfer thread: only stash the count there,
-            # and let a flusher task write it to the job row every couple of seconds.
-            received_now = resume_offset
             file_id = existing_files[file_dto.relative_path]
             await self._set_file(
                 file_id,
@@ -453,38 +450,22 @@ class JobRunner:
                 bytes_received=resume_offset,
             )
 
-            def progress_cb(received: int, total: int) -> None:
-                nonlocal received_now
-                received_now = received
+            async def report(progress: tuple[int, int]) -> None:
+                received = progress[0]
+                # Late binding is intended: watch() finishes before the loop moves on.
+                await self._set_download_bytes(bytes_done + received, file_id, received)  # noqa: B023
 
-            async def flush_progress(base: int) -> None:
-                last = -1
-                while True:
-                    await asyncio.sleep(2)
-                    # Late binding is intended: progress_cb updates received_now and the
-                    # flusher is cancelled before the loop moves on.
-                    if received_now != last:  # noqa: B023
-                        last = received_now  # noqa: B023
-                        try:
-                            await self._set_download_bytes(base + last, file_id, last)  # noqa: B023
-                        except Exception as exc:  # progress is cosmetic; never kill the flusher
-                            logger.debug("Progress flush failed: %s", exc)
-
-            flusher = asyncio.create_task(flush_progress(bytes_done))
             try:
                 result = await transfer_adapter.transfer_file(
                     remote_file=file_dto,
                     remote_base_path=item.remote_path,
                     destination_part_path=part_path,
                     resume_offset=resume_offset,
-                    progress_callback=progress_cb,
                     path_mappings=endpoint.path_mappings_json if endpoint else None,
-                )
+                ).watch(report, every=2)
             except Exception:
                 await self._set_file(file_id, transfer_status=TransferStatus.FAILED.value)
                 raise
-            finally:
-                flusher.cancel()
 
             if not result.success:
                 await self._set_file(file_id, transfer_status=TransferStatus.FAILED.value)
