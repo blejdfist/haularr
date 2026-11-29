@@ -48,9 +48,7 @@ class Settings(BaseSettings):
 
     # Scheduler / concurrency defaults
     max_concurrent_download_jobs: int = 3
-    max_concurrent_verify_jobs: int = 2
-    max_concurrent_extract_jobs: int = 1
-    max_concurrent_publish_jobs: int = 1
+    max_concurrent_background_tasks: int = 2
     max_concurrent_import_jobs: int = 2
     completed_history_days: int = 14
     discovery_interval_seconds: int = 30

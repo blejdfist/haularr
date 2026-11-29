@@ -5,9 +5,7 @@
 
   const fields = [
     ['max_concurrent_download_jobs', 'Max concurrent download jobs'],
-    ['max_concurrent_verify_jobs', 'Max concurrent verify jobs'],
-    ['max_concurrent_extract_jobs', 'Max concurrent extract jobs'],
-    ['max_concurrent_publish_jobs', 'Max concurrent publish jobs'],
+    ['max_concurrent_background_tasks', 'Background tasks'],
     ['max_concurrent_import_jobs', 'Max concurrent import jobs'],
     ['completed_history_days', 'Completed history (days)'],
     ['discovery_interval_seconds', 'Discovery interval (seconds)'],

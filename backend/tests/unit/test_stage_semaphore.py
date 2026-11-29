@@ -2,6 +2,7 @@ import asyncio
 
 import pytest
 from app.jobs.scheduler import JobScheduler
+from app.task_runner import pools
 
 
 async def test_lowering_download_limit_keeps_existing_holders(settings):
@@ -54,3 +55,20 @@ async def test_waiters_share_only_available_capacity_after_resize(settings):
     slots.set_limit(4)
     assert sum(await asyncio.gather(*waiters)) == 1
     assert slots.current_value == 0
+
+
+async def test_background_limit_applies_and_patches(auth_client, settings, app):
+    app.state.scheduler = JobScheduler(settings)
+    response = await auth_client.patch(
+        "/api/v1/settings", json={"max_concurrent_background_tasks": 1}
+    )
+    assert response.status_code == 200
+    assert pools.background.limit == 1
+    pools.background.set_limit(2)  # the pool is shared with other tests
+
+
+async def test_limit_below_one_is_rejected(auth_client):
+    response = await auth_client.patch(
+        "/api/v1/settings", json={"max_concurrent_background_tasks": 0}
+    )
+    assert response.status_code == 422

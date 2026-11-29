@@ -84,15 +84,17 @@ class JobScheduler:
     def _init_semaphores(self) -> None:
         """Create semaphores for each stage with configured limits."""
         self._stage_semaphores = {
-            # source_download has no worker: discovery drives it while the torrent downloads
+            # source_download has no worker: discovery drives it while the torrent downloads.
+            # A 10 only bounds how many jobs may be in a stage. The disk work of verify,
+            # extract, move and cleanup is limited by the background task pool (app/task_runner.py).
             JobStage.CHECK_LIBRARY.value: StageSemaphore(10),  # Lightweight
             JobStage.TRANSFER.value: StageSemaphore(self.settings.max_concurrent_download_jobs),
-            JobStage.VERIFY.value: StageSemaphore(self.settings.max_concurrent_verify_jobs),
-            JobStage.EXTRACT.value: StageSemaphore(self.settings.max_concurrent_extract_jobs),
-            JobStage.MOVE.value: StageSemaphore(self.settings.max_concurrent_publish_jobs),
+            JobStage.VERIFY.value: StageSemaphore(10),
+            JobStage.EXTRACT.value: StageSemaphore(10),
+            JobStage.MOVE.value: StageSemaphore(10),
             JobStage.INSPECT_IMPORT.value: StageSemaphore(10),  # Lightweight
             JobStage.IMPORT.value: StageSemaphore(self.settings.max_concurrent_import_jobs),
-            JobStage.CLEANUP.value: StageSemaphore(10),  # Lightweight
+            JobStage.CLEANUP.value: StageSemaphore(10),
         }
         self._apply_task_limits()
 
@@ -100,9 +102,6 @@ class JobScheduler:
         """Apply live limits while preserving occupied slots."""
         stages = {
             JobStage.TRANSFER.value: self.settings.max_concurrent_download_jobs,
-            JobStage.VERIFY.value: self.settings.max_concurrent_verify_jobs,
-            JobStage.EXTRACT.value: self.settings.max_concurrent_extract_jobs,
-            JobStage.MOVE.value: self.settings.max_concurrent_publish_jobs,
             JobStage.IMPORT.value: self.settings.max_concurrent_import_jobs,
         }
         for stage, limit in stages.items():
@@ -111,6 +110,7 @@ class JobScheduler:
         self._apply_task_limits()
 
     def _apply_task_limits(self) -> None:
+        pools.background.set_limit(self.settings.max_concurrent_background_tasks)
         pools.download.set_limit(self.settings.max_concurrent_download_jobs)
 
     @property

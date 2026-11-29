@@ -185,9 +185,7 @@ async def _load_persisted_settings(settings: Settings) -> None:
     """Load settings previously saved to DB (overrides env/file defaults)."""
     _SETTING_FIELDS = [
         "max_concurrent_download_jobs",
-        "max_concurrent_verify_jobs",
-        "max_concurrent_extract_jobs",
-        "max_concurrent_publish_jobs",
+        "max_concurrent_background_tasks",
         "max_concurrent_import_jobs",
         "completed_history_days",
         "discovery_interval_seconds",
