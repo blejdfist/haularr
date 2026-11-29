@@ -124,7 +124,7 @@ def test_stale_staging_ignored_removed_and_not_published(tmp_path):
     assert drain(extraction.extract_zip(item / "x.zip", item)).success
     out = tmp_path / "B"
     out.mkdir()
-    res = publish_item(item, str(out), {"Rel/x.zip"})
+    res = publish_item.inline(item, str(out), {"Rel/x.zip"})
     assert res.success
     assert (out / "Rel" / "movie.mkv").exists()
     assert not (out / "Rel" / ".haularr-extract-abc").exists()

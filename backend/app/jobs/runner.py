@@ -692,7 +692,7 @@ class JobRunner:
         """Move the downloaded item (or, for archives, the extracted files) to the completed folder."""
         from app.processing.publication import publish_item
 
-        result = publish_item(
+        result = await publish_item(
             _item_path(job),
             job.config_snapshot_json.get("completed_directory", "/tmp"),
             downloaded={f.local_relpath or f.remote_relpath for f in job.job_files},

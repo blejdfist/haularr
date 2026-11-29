@@ -101,7 +101,7 @@ def test_copy_cleanup_removes_archives_and_extracted_sources_but_keeps_library(t
     (release / "release.r00").write_bytes(b"second volume")
     (release / "episode.mkv").write_bytes(b"extracted media")
 
-    published = publish_item(
+    published = publish_item.inline(
         release, str(completed), {"release/release.rar", "release/release.r00"}
     )
     assert published.success
