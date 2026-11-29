@@ -15,6 +15,7 @@ from starlette.exceptions import HTTPException
 
 from app import __version__
 from app.settings import Settings, get_settings
+from app.task_runner import runner
 
 logger = logging.getLogger(__name__)
 
@@ -125,6 +126,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
             await demo_task
         except asyncio.CancelledError:
             pass
+        await runner.shutdown(timeout=1)
         await close_engine()
         remove_log_handler()
         remove_file_handler()
@@ -172,6 +174,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         await supervisor.stop()
     if hasattr(app.state, "scheduler"):
         await scheduler.stop()
+    await runner.shutdown(timeout=1)  # the scheduler already waited for its jobs
     await close_engine()
     remove_log_handler()
     remove_file_handler()
