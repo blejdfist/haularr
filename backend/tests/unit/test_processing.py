@@ -208,7 +208,7 @@ class TestExtraction:
             zf.writestr("file1.txt", "content1")
             zf.writestr("dir/file2.txt", "content2")
 
-        result = extract_zip(zip_path, extract_dir)
+        result = drain(extract_zip(zip_path, extract_dir))
         assert result.success
         assert len(result.extracted_files) == 2
         assert (extract_dir / "file1.txt").exists()
@@ -225,7 +225,7 @@ class TestExtraction:
         with zipfile.ZipFile(zip_path, "w") as zf:
             zf.writestr("../../etc/passwd", "malicious")
 
-        result = extract_zip(zip_path, extract_dir)
+        result = drain(extract_zip(zip_path, extract_dir))
         assert not result.success
         assert "traversal" in result.error.lower() or "unsafe" in result.error.lower()
 

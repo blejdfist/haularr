@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import io
+import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -23,9 +25,17 @@ def hidden():
     return []
 
 
+def _zip(files):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as zf:
+        for name, data in files.items():
+            zf.writestr(name, data)
+    return buffer.getvalue()
+
+
 @pytest.fixture
 def stage(app, settings, tmp_path, monkeypatch, hidden):
-    """A download job for item 'T'; remote files are ``names`` (default one 10-byte a.mkv).
+    """A download job for item 'T'; ``files`` are the remote files (default one 10-byte a.mkv).
 
     Downloads land in tmp/in, publish moves to tmp/done."""
     from app.adapters import sources
@@ -34,17 +44,20 @@ def stage(app, settings, tmp_path, monkeypatch, hidden):
 
     class FakeSource:
         async def get_manifest(self, key):
-            return [RemoteFileDTO(relative_path=n, size_bytes=len(DATA)) for n in names]
+            return [
+                RemoteFileDTO(relative_path=n, size_bytes=len(data)) for n, data in files.items()
+            ]
 
     monkeypatch.setattr(sources, "create_source_adapter", lambda *a, **k: FakeSource())
     calls = []
-    names = ["a.mkv"]
+    files = {"a.mkv": DATA}  # name -> contents
 
     @runner.task(pool=pools.download)
     def fake_transfer(self, remote_file, remote_base_path, destination_part_path, **kw):
         calls.append(remote_file.relative_path)
-        Path(destination_part_path).write_bytes(DATA)
-        return TransferResult(success=True, bytes_transferred=len(DATA), endpoint_name="h")
+        data = files[remote_file.relative_path]
+        Path(destination_part_path).write_bytes(data)
+        return TransferResult(success=True, bytes_transferred=len(data), endpoint_name="h")
 
     monkeypatch.setattr(FTPSAdapter, "transfer_file", fake_transfer)
 
@@ -81,7 +94,7 @@ def stage(app, settings, tmp_path, monkeypatch, hidden):
         return job_id
 
     job_id = ""
-    return setup, run, calls, tmp_path / "in" / "T" / "a.mkv", names
+    return setup, run, calls, tmp_path / "in" / "T" / "a.mkv", files
 
 
 async def _files(settings, job_id):
@@ -124,8 +137,9 @@ async def _pipeline(run):
 
 @pytest.mark.asyncio
 async def test_single_file_release_downloads_flat_and_moves(stage, tmp_path):
-    setup, run, _calls, _, names = stage
-    names[:] = ["T"]  # single-file torrent: the file is named like the item
+    setup, run, _calls, _, files = stage
+    files.clear()
+    files["T"] = DATA  # single-file torrent: the file is named like the item
     await setup()
     await _pipeline(run)
     assert (tmp_path / "done" / "T").read_bytes() == DATA  # a file, no extra folder
@@ -134,8 +148,8 @@ async def test_single_file_release_downloads_flat_and_moves(stage, tmp_path):
 
 @pytest.mark.asyncio
 async def test_folder_release_moves_whole_folder(stage, tmp_path):
-    setup, run, _calls, _, names = stage
-    names[:] = ["a.mkv", "Subs/en.srt"]
+    setup, run, _calls, _, files = stage
+    files["Subs/en.srt"] = DATA
     await setup()
     await _pipeline(run)
     assert (tmp_path / "done" / "T" / "a.mkv").read_bytes() == DATA
@@ -144,43 +158,25 @@ async def test_folder_release_moves_whole_folder(stage, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_rar_release_extracts_in_place_and_moves_only_extracted(stage, tmp_path, monkeypatch):
-    from app.processing import extraction
-    from app.processing.extraction import ExtractionResult
-
-    def fake_extract(archive, dest):
-        assert dest == archive.parent  # in place, no extra folder
-        (dest / "ep.mkv").write_bytes(b"video")
-        return ExtractionResult(success=True, extracted_files=["ep.mkv"])
-
-    monkeypatch.setattr(extraction, "extract_archive", fake_extract)
-    setup, run, _calls, _, names = stage
-    names[:] = ["t.rar", "t.r00", "t.nfo"]
+async def test_archive_release_extracts_in_place_and_moves_only_extracted(stage, tmp_path):
+    setup, run, _calls, _, files = stage
+    files.clear()
+    files.update({"t.zip": _zip({"ep.mkv": "video"}), "t.nfo": DATA})
     await setup()
     await _pipeline(run)
     assert sorted(p.name for p in (tmp_path / "done" / "T").iterdir()) == ["ep.mkv"]
-    assert (tmp_path / "in" / "T" / "t.rar").exists()  # left for cleanup
+    assert (tmp_path / "in" / "T" / "t.zip").exists()  # left for cleanup
 
 
 @pytest.mark.asyncio
-async def test_pack_extracts_per_release_and_nested_archives(stage, tmp_path, monkeypatch):
-    """A pack keeps one folder per release, and a subs .rar holding a vobsub .rar is unpacked too."""
-    from app.processing import extraction
-    from app.processing.extraction import ExtractionResult
-
-    def fake_extract(archive, dest):
-        if archive.name == "subs.rar":
-            (dest / "vob.idx").write_bytes(b"idx")
-            (dest / "vob.rar").write_bytes(b"rar")  # nested archive
-        elif archive.name == "vob.rar":
-            (dest / "vob.sub").write_bytes(b"sub")
-        else:
-            (dest / f"{archive.stem}.mkv").write_bytes(b"video")
-        return ExtractionResult(success=True)
-
-    monkeypatch.setattr(extraction, "extract_archive", fake_extract)
-    setup, run, _calls, _, names = stage
-    names[:] = ["A/a.rar", "B/b.rar", "B/Subs/subs.rar"]
+async def test_pack_extracts_per_release_and_nested_archives(stage, tmp_path):
+    """A pack keeps one folder per release; an archive inside an archive is unpacked too."""
+    setup, run, _calls, _, files = stage
+    files.clear()
+    files["A/a.zip"] = _zip({"a.mkv": "video"})
+    files["B/b.zip"] = _zip({"b.mkv": "video"})
+    vobsub = _zip({"vob.sub": "sub"})
+    files["B/Subs/subs.zip"] = _zip({"vob.idx": "idx", "vob.zip": vobsub})
     await setup()
     await _pipeline(run)
     done = tmp_path / "done" / "T"
@@ -189,18 +185,12 @@ async def test_pack_extracts_per_release_and_nested_archives(stage, tmp_path, mo
 
 
 @pytest.mark.asyncio
-async def test_extract_records_byte_progress(stage, settings, monkeypatch):
+async def test_extract_records_byte_progress(stage, settings):
     from app.database.models import StageRun
-    from app.processing import extraction
-    from app.processing.extraction import ExtractionResult
 
-    def fake_extract(archive, dest):
-        (dest / "ep.mkv").write_bytes(b"video")
-        return ExtractionResult(success=True, extracted_files=["ep.mkv"])
-
-    monkeypatch.setattr(extraction, "extract_archive", fake_extract)
-    setup, run, _, _, names = stage
-    names[:] = ["t.rar", "t.r00"]
+    setup, run, _, _, files = stage
+    files.clear()
+    files["t.zip"] = _zip({"ep.mkv": "video"})
     job_id = await setup()
     for st in ("transfer", "verify", "extract"):
         await run(st)
@@ -214,18 +204,17 @@ async def test_extract_records_byte_progress(stage, settings, monkeypatch):
             .scalars()
             .one()
         )
-    assert run_row.progress_json["bytes_total"] == 2 * len(DATA)
+    assert run_row.progress_json["bytes_total"] == len(files["t.zip"])
     assert run_row.progress_json["bytes_done"] == run_row.progress_json["bytes_total"]
-    # The first volume only, with what came out of it.
-    assert run_row.progress_json["archives"] == [{"archive": "t.rar", "files": ["ep.mkv"]}]
+    assert run_row.progress_json["archives"] == [{"archive": "t.zip", "files": ["ep.mkv"]}]
 
 
 @pytest.mark.asyncio
 async def test_every_expected_file_is_listed_with_its_own_status(stage, settings, monkeypatch):
     from app.adapters.transfers.ftps import FTPSAdapter
 
-    setup, run, _, _, names = stage
-    names[:] = ["a.mkv", "b.mkv", "c.mkv"]
+    setup, run, _, _, files = stage
+    files.update({"b.mkv": DATA, "c.mkv": DATA})
     job_id = await setup()
 
     @runner.task(pool=pools.download)
@@ -252,8 +241,8 @@ async def test_every_expected_file_is_listed_with_its_own_status(stage, settings
 
 @pytest.mark.asyncio
 async def test_transfer_waits_when_files_not_visible(stage, hidden, settings):
-    setup, run, calls, _, names = stage
-    names.append("b.mkv")
+    setup, run, calls, _, files = stage
+    files["b.mkv"] = DATA
     hidden.append("b.mkv")
     await setup()
 

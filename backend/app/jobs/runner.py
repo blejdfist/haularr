@@ -607,9 +607,11 @@ class JobRunner:
     async def _stage_extract(self, job: Any, stage_run_id: str) -> StageResult:
         """Extract archives (ZIP, RAR, multipart RAR) safely."""
         from app.processing.extraction import (
-            detect_archives,
+            archive_set_size,
             extract_archive,
+            find_archives,
             remove_stale_staging,
+            snapshot_files,
         )
 
         local_dir = long_path(_item_path(job))
@@ -623,25 +625,17 @@ class JobRunner:
         if local_dir.is_file():
             return StageResult(StageRunStatus.SKIPPED)
 
-        remove_stale_staging(local_dir)  # leftovers of a crashed extraction
-        archives = detect_archives(local_dir)
+        await remove_stale_staging(local_dir)  # leftovers of a crashed extraction
+        archives = await find_archives(local_dir)
         if not archives:
             return StageResult(StageRunStatus.SKIPPED)
 
-        # Progress = bytes of new files vs the downloaded size.
+        # Progress = each archive's percent, weighted by its size, vs the downloaded size.
         # ponytail: assumes output ~ input (scene RARs are stored, not compressed); clamped to total.
-        before = {f for f in local_dir.rglob("*") if f.is_file()}
-        total = sum(f.stat().st_size for f in before) or 1
-
-        def written() -> int:
-            n = 0
-            for f in local_dir.rglob("*"):
-                if f not in before:
-                    try:
-                        n += f.stat().st_size if f.is_file() else 0
-                    except OSError:  # file renamed or removed by the extractor mid-scan
-                        pass
-            return min(n, total)
+        before = await snapshot_files(local_dir)
+        total = sum(before.values()) or 1
+        finished = 0  # bytes of the archive sets already unpacked
+        size = 0  # bytes of the one being unpacked
 
         # Per archive (first volume only): what came out of it. files is None while unpacking.
         unpacked: list[dict[str, Any]] = []
@@ -649,48 +643,40 @@ class JobRunner:
         def rel(f: Path) -> str:
             return f.relative_to(local_dir).as_posix()
 
-        async def flush_progress() -> None:
-            while True:
-                await asyncio.sleep(2)
-                try:
-                    done = await asyncio.to_thread(written)
-                    await self._update_progress(
-                        stage_run_id,
-                        {"bytes_done": done, "bytes_total": total, "archives": unpacked},
-                    )
-                except Exception as exc:  # progress is cosmetic; never kill the flusher
-                    logger.debug("Extract progress flush failed: %s", exc)
+        async def report(percent: int) -> None:
+            bytes_done = min(total, finished + percent * size // 100)
+            await self._update_progress(
+                stage_run_id,
+                {"bytes_done": bytes_done, "bytes_total": total, "archives": unpacked},
+            )
 
-        flusher = asyncio.create_task(flush_progress())
         done: set[Path] = set()
         seen = set(before)
-        try:
-            # Rounds: an archive can hold archives (subs .rar holding a vobsub .sub .rar).
-            for _ in range(3):  # ponytail: 3 levels of nesting; scene releases use 2
-                for archive in archives:
-                    done.add(archive)
-                    entry: dict[str, Any] = {"archive": rel(archive), "files": None}
-                    unpacked.append(entry)
-                    # Next to the archive, in place: a pack of releases keeps one folder per
-                    # release, and publish moves only the files that weren't downloaded.
-                    # Off the event loop: unrar can run for minutes and would stall heartbeats.
-                    result = await asyncio.to_thread(extract_archive, archive, archive.parent)
-                    if not result.success:
-                        await self._update_progress(stage_run_id, {"archives": unpacked})
-                        return StageResult(
-                            StageRunStatus.NEEDS_ATTENTION,
-                            "extraction_failed",
-                            f"{archive.name}: {result.error}",
-                            not result.success,  # Some extraction errors are retryable
-                        )
-                    new = {f for f in local_dir.rglob("*") if f.is_file()} - seen
-                    seen |= new
-                    entry["files"] = sorted(rel(f) for f in new)
-                archives = [a for a in detect_archives(local_dir) if a not in done]
-                if not archives:
-                    break
-        finally:
-            flusher.cancel()
+        # Rounds: an archive can hold archives (subs .rar holding a vobsub .sub .rar).
+        for _ in range(3):  # ponytail: 3 levels of nesting; scene releases use 2
+            for archive in archives:
+                done.add(archive)
+                entry: dict[str, Any] = {"archive": rel(archive), "files": None}
+                unpacked.append(entry)
+                size = archive_set_size(archive, before)
+                # Next to the archive, in place: a pack of releases keeps one folder per
+                # release, and publish moves only the files that weren't downloaded.
+                result = await extract_archive(archive, archive.parent).watch(report, every=2)
+                if not result.success:
+                    await self._update_progress(stage_run_id, {"archives": unpacked})
+                    return StageResult(
+                        StageRunStatus.NEEDS_ATTENTION,
+                        "extraction_failed",
+                        f"{archive.name}: {result.error}",
+                        not result.success,  # Some extraction errors are retryable
+                    )
+                finished += size
+                new = set(await snapshot_files(local_dir)) - seen
+                seen |= new
+                entry["files"] = sorted(rel(f) for f in new)
+            archives = [a for a in await find_archives(local_dir) if a not in done]
+            if not archives:
+                break
 
         await self._update_progress(
             stage_run_id,

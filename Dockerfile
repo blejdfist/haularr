@@ -45,9 +45,12 @@ RUN --mount=type=bind,target=/app,rw \
 # ---- Stage 3: Python runtime ----
 FROM python:3.14-slim AS runtime
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    7zip \
-    unrar-free \
+# unrar is RARLAB's, from Debian non-free (enabled for this step only):
+# unrar-free prints no progress.
+RUN sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.list.d/debian.sources \
+    && apt-get update && apt-get install -y --no-install-recommends \
+    unrar \
+    && sed -i 's/^Components: main non-free$/Components: main/' /etc/apt/sources.list.d/debian.sources \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
