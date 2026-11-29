@@ -542,7 +542,7 @@ class JobRunner:
 
     async def _stage_verify(self, job: Any, stage_run_id: str) -> StageResult:
         """Verify transferred files (SFV CRC32 check, size check)."""
-        from app.processing.verification import find_sfv_files, parse_sfv, verify_files
+        from app.processing.verification import load_sfv, verify_files
 
         item = long_path(_item_path(job))
         if not item.exists():
@@ -553,11 +553,7 @@ class JobRunner:
                 False,
             )
 
-        # Find SFV files
-        sfv_files = find_sfv_files(item) if item.is_dir() else []
-        sfv_entries: list = []
-        for sfv_file in sfv_files:
-            sfv_entries.extend(parse_sfv(sfv_file))
+        sfv_entries = await load_sfv(item)
 
         # Build job_files list from DB
         job_files = [
@@ -576,13 +572,7 @@ class JobRunner:
                 "files": [{"path": f["remote_relpath"], "result": "checking"} for f in job_files],
             },
         )
-        # Off the event loop: CRC32 reads every byte and would stall heartbeats.
-        result = await asyncio.to_thread(
-            verify_files,
-            item.parent,
-            job_files,
-            sfv_entries if sfv_entries else None,
-        )
+        result = await verify_files(item.parent, job_files, sfv_entries or None)
 
         outcome = {p: ("crc32 ok", "") for p in result.verified}
         outcome |= {p: ("size ok", "") for p in result.size_only}

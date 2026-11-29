@@ -22,11 +22,14 @@ from app.processing.extraction import (
     extract_zip,
 )
 from app.processing.verification import (
+    SFVEntry,
     compute_crc32,
     find_sfv_files,
+    load_sfv,
     parse_sfv,
     verify_files,
 )
+from app.tasks import drain
 
 # ---------------------------------------------------------------------------
 # SFV Verification tests
@@ -54,7 +57,7 @@ class TestSFVVerification:
         file_path = tmp_path / "test.bin"
         file_path.write_bytes(data)
 
-        result = compute_crc32(file_path)
+        result = drain(compute_crc32(file_path))
         assert result == expected
 
     def test_verify_files_pass(self, tmp_path):
@@ -77,7 +80,7 @@ class TestSFVVerification:
                 "local_relpath": "file.mkv",
             }
         ]
-        result = verify_files(tmp_path, job_files, entries)
+        result = verify_files.inline(tmp_path, job_files, entries)
 
         assert len(result.verified) == 1
         assert len(result.failed) == 0
@@ -90,9 +93,7 @@ class TestSFVVerification:
         file_path = tmp_path / "file.mkv"
         file_path.write_bytes(file_data)
 
-        # Wrong CRC — use SFVEntry
-        from app.processing.verification import SFVEntry
-
+        # Wrong CRC
         entries = [SFVEntry(filename="file.mkv", crc32="00000000")]
         job_files = [
             {
@@ -101,7 +102,7 @@ class TestSFVVerification:
                 "local_relpath": "file.mkv",
             }
         ]
-        result = verify_files(tmp_path, job_files, entries)
+        result = verify_files.inline(tmp_path, job_files, entries)
 
         assert len(result.verified) == 0
         assert len(result.failed) == 1
@@ -115,7 +116,7 @@ class TestSFVVerification:
         job_files = [
             {"remote_relpath": "file.mkv", "size_bytes": 1000, "local_relpath": "file.mkv"}
         ]
-        result = verify_files(tmp_path, job_files)
+        result = verify_files.inline(tmp_path, job_files)
 
         assert len(result.failed) == 1
         assert "size mismatch" in result.failed[0][1]
@@ -126,7 +127,7 @@ class TestSFVVerification:
         file_path.write_bytes(b"test")
 
         job_files = [{"remote_relpath": "file.mkv", "size_bytes": 4, "local_relpath": "file.mkv"}]
-        result = verify_files(tmp_path, job_files, None)
+        result = verify_files.inline(tmp_path, job_files, None)
 
         assert len(result.size_only) == 1
         assert len(result.verified) == 0
@@ -141,10 +142,26 @@ class TestSFVVerification:
                 "local_relpath": "nonexistent.mkv",
             }
         ]
-        result = verify_files(tmp_path, job_files)
+        result = verify_files.inline(tmp_path, job_files)
 
         assert len(result.missing) == 1
         assert "nonexistent.mkv" in result.missing
+
+    def test_verify_can_cancel_inside_a_file(self, tmp_path):
+        """CRC32 yields between chunks, so a big file doesn't delay pause or cancel."""
+        big = tmp_path / "big.mkv"
+        big.write_bytes(bytes((8 << 20) + 1))  # two chunks
+
+        assert list(compute_crc32(big)) == [None, None]
+
+    def test_load_sfv(self, tmp_path):
+        """SFV entries come from every .sfv in a folder; a single-file item has none."""
+        (tmp_path / "subdir").mkdir()
+        sfv = tmp_path / "subdir" / "a.sfv"
+        sfv.write_text("file.mkv 1A2B3C4D\n")
+
+        assert load_sfv.inline(tmp_path) == [SFVEntry("file.mkv", "1A2B3C4D")]
+        assert load_sfv.inline(sfv) == []
 
     def test_find_sfv_files(self, tmp_path):
         """SFV files are discovered."""
