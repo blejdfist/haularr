@@ -16,6 +16,8 @@ import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from app.task_runner import pools, runner
+
 logger = logging.getLogger(__name__)
 
 
@@ -72,6 +74,7 @@ def _remove(target: Path, result: CleanupResult) -> None:
         target.unlink()
 
 
+@runner.task(pool=pools.background)
 def cleanup_path_a(
     temp_dir: str,
     release_name: str,
@@ -111,6 +114,7 @@ def cleanup_path_a(
     return result
 
 
+@runner.task(pool=pools.background)
 def cleanup_path_b(
     completed_dir: str,
     release_name: str,

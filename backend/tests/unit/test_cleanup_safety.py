@@ -22,9 +22,9 @@ def test_cleanup_refuses_root_and_keeps_siblings(tmp_path):
     root = tmp_path / "A"
     (root / "other").mkdir(parents=True)
     (root / "other" / "f.mkv").write_text("x")
-    assert cleanup_path_a(str(root), "...", "j").cleaned_path_a != str(root)
+    assert cleanup_path_a.inline(str(root), "...", "j").cleaned_path_a != str(root)
     assert (root / "other" / "f.mkv").exists()
-    cleanup_path_b(str(root), "???", "j", True, True)
+    cleanup_path_b.inline(str(root), "???", "j", True, True)
     assert (root / "other" / "f.mkv").exists()
 
 

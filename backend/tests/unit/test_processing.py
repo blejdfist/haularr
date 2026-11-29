@@ -265,7 +265,7 @@ class TestCleanup:
         (release_dir / "Subs").mkdir()
         (release_dir / "Subs" / "en.srt").write_bytes(b"sub")
 
-        result = cleanup_path_a(temp_dir, "Test.Release", "job_123")
+        result = cleanup_path_a.inline(temp_dir, "Test.Release", "job_123")
         assert result.success
         assert result.cleaned_path_a != ""
         assert not release_dir.exists()
@@ -273,7 +273,7 @@ class TestCleanup:
 
     def test_cleanup_path_a_skips_nonexistent(self, tmp_path):
         """Path A cleanup succeeds when directory doesn't exist."""
-        result = cleanup_path_a(str(tmp_path / "temp"), "Nonexistent", "job_123")
+        result = cleanup_path_a.inline(str(tmp_path / "temp"), "Nonexistent", "job_123")
         assert result.success
         assert result.cleaned_path_a == ""
 
@@ -287,7 +287,7 @@ class TestCleanup:
         symlink = temp_dir / "Test.Release"
         symlink.symlink_to(target)
 
-        result = cleanup_path_a(str(temp_dir), "Test.Release", "job_123")
+        result = cleanup_path_a.inline(str(temp_dir), "Test.Release", "job_123")
         assert not result.success
         assert "symlink" in result.error.lower() or "safety" in result.error.lower()
 
@@ -298,7 +298,7 @@ class TestCleanup:
         release_dir.mkdir(parents=True)
         (release_dir / "file.mkv").write_bytes(b"data")
 
-        result = cleanup_path_b(
+        result = cleanup_path_b.inline(
             str(completed_dir),
             "Test.Release",
             "job_123",
@@ -315,7 +315,7 @@ class TestCleanup:
         release_dir = completed_dir / "Test.Release"
         release_dir.mkdir(parents=True)
 
-        result = cleanup_path_b(
+        result = cleanup_path_b.inline(
             str(completed_dir),
             "Test.Release",
             "job_123",
@@ -333,7 +333,7 @@ class TestCleanup:
         release_dir.mkdir(parents=True)
         (release_dir / "file.mkv").write_bytes(b"data")
 
-        result = cleanup_path_b(
+        result = cleanup_path_b.inline(
             str(completed_dir),
             "Test.Release",
             "job_123",
@@ -352,8 +352,8 @@ def test_cleanup_removes_single_file_items(tmp_path):
     (tmp_path / "b").mkdir()
     (tmp_path / "a" / "X.mkv").write_bytes(b"v")
     (tmp_path / "b" / "X.mkv").write_bytes(b"v")
-    assert cleanup_path_a(str(tmp_path / "a"), "X.mkv", "j").success
-    assert cleanup_path_b(
+    assert cleanup_path_a.inline(str(tmp_path / "a"), "X.mkv", "j").success
+    assert cleanup_path_b.inline(
         str(tmp_path / "b"), "X.mkv", "j", library_configured=True, import_confirmed=True
     ).success
     assert not (tmp_path / "a" / "X.mkv").exists()

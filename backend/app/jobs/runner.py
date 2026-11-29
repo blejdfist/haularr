@@ -926,7 +926,7 @@ class JobRunner:
         title = item_title_from_job(job)
 
         # Clean Path A (always safe to clean after successful import)
-        result_a = cleanup_path_a(temp_dir, title, self.job_id)
+        result_a = await cleanup_path_a(temp_dir, title, self.job_id)
         if not result_a.success:
             return StageResult(
                 StageRunStatus.NEEDS_ATTENTION,
@@ -934,9 +934,17 @@ class JobRunner:
                 result_a.error,
                 False,  # Don't retry automatically
             )
+        # In progress (A): the downloaded archives, so a count is enough. Completed (B):
+        # what the library left behind, which is worth seeing file by file.
+        # A is recorded now: a cancel while B is cleaned must not lose it.
+        progress = {
+            "cleaned_a": plain_path(result_a.cleaned_path_a),
+            "deleted_a": {"count": len(result_a.deleted), "bytes": result_a.deleted_bytes},
+        }
+        await self._update_progress(stage_run_id, progress)
 
         # Clean Path B (only if library configured and import confirmed)
-        result_b = cleanup_path_b(
+        result_b = await cleanup_path_b(
             completed_dir,
             title,
             self.job_id,
@@ -952,13 +960,10 @@ class JobRunner:
                 False,
             )
 
-        # In progress (A): the downloaded archives, so a count is enough. Completed (B):
-        # what the library left behind, which is worth seeing file by file.
         await self._update_progress(
             stage_run_id,
             {
-                "cleaned_a": plain_path(result_a.cleaned_path_a),
-                "deleted_a": {"count": len(result_a.deleted), "bytes": result_a.deleted_bytes},
+                **progress,
                 "cleaned_b": plain_path(result_b.cleaned_path_b),
                 "deleted_b": {"files": result_b.deleted, "bytes": result_b.deleted_bytes},
                 "skipped_b": result_b.skipped_b,

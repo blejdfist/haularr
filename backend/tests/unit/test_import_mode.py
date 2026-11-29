@@ -112,12 +112,12 @@ def test_copy_cleanup_removes_archives_and_extracted_sources_but_keeps_library(t
     shutil.copy2(source, library_file)
 
     # A copy remains untouched until the library import has been confirmed.
-    pending = cleanup_path_b(str(completed), "release", "job", True, False)
+    pending = cleanup_path_b.inline(str(completed), "release", "job", True, False)
     assert pending.skipped_b
     assert source.exists()
 
-    archives = cleanup_path_a(str(staging), "release", "job")
-    media = cleanup_path_b(str(completed), "release", "job", True, True)
+    archives = cleanup_path_a.inline(str(staging), "release", "job")
+    media = cleanup_path_b.inline(str(completed), "release", "job", True, True)
     assert archives.success and media.success
     assert set(archives.deleted) == {"release.rar", "release.r00"}
     assert media.deleted == ["episode.mkv"]
