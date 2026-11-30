@@ -1,12 +1,24 @@
 export type StatusGroup = 'active' | 'failed' | 'done';
 
 export const STATUS_GROUPS: Record<StatusGroup, string[]> = {
-  active: [
-    'queued', 'waiting', 'running', 'retry_wait', 'waiting_source', 'waiting_transfer', 'waiting_library',
-    'waiting_approval', 'waiting_external', 'paused',
-  ],
-  failed: ['failed', 'needs_attention'],
-  done: ['completed', 'completed_with_warnings', 'skipped', 'cancelled'],
+  active: ['queued', 'waiting', 'running', 'blocked', 'paused'],
+  failed: ['needs_attention'],
+  done: ['completed', 'skipped', 'cancelled'],
+};
+
+/** Why a job is not simply getting on with it, by the backend's reason. */
+export const REASON_LABELS: Record<string, string> = {
+  source_not_ready: 'Waiting for the source',
+  not_in_library: 'Not in library yet',
+  already_in_library: 'Already in library',
+  approval: 'Waiting for you to start it',
+  not_configured: 'Not configured',
+  unreachable: 'Service unreachable',
+  missing: 'Something is missing',
+  source_removed: 'Removed from the source',
+  rejected: 'Library did not accept it',
+  interrupted: 'Interrupted',
+  error: 'Something went wrong',
 };
 
 /** Jobs in a group, from a status → count map. */
@@ -21,7 +33,7 @@ export function groupOf(status: string): StatusGroup | null {
 }
 
 export function badgeColor(status: string): 'blue' | 'red' | 'green' | 'yellow' | 'gray' {
-  if (status === 'paused' || status === 'completed_with_warnings') return 'yellow';
+  if (status === 'paused') return 'yellow';
   if (status === 'completed') return 'green';
   const g = groupOf(status);
   return g === 'active' ? 'blue' : g === 'failed' ? 'red' : 'gray';
@@ -67,14 +79,13 @@ export function ago(s: string | null): string {
 
 export type IconKind = 'running' | 'queued' | 'pending' | 'done' | 'failed' | 'warning' | 'skipped';
 
-/** Row icon for a job; `blocked` = the job has a reason it is stuck (shown as a warning). */
-export function jobIcon(status: string, blocked = false): IconKind {
-  if (status === 'running' || status === 'waiting_source') return 'running'; // waiting_source: downloading on the seedbox
-  if (status === 'completed') return 'done';
-  if (status === 'failed' || status === 'needs_attention') return 'failed';
-  if (status === 'completed_with_warnings') return 'warning';
-  if (status === 'cancelled' || status === 'skipped') return 'skipped';
-  return blocked ? 'warning' : 'queued';
+/** Row icon for a job. `downloading` (on the seedbox) is blocked, but progressing. */
+export function jobIcon(job: { status: string; downloading?: boolean }): IconKind {
+  if (job.status === 'running' || job.downloading) return 'running';
+  if (job.status === 'completed') return 'done';
+  if (job.status === 'needs_attention') return 'failed';
+  if (job.status === 'cancelled' || job.status === 'skipped') return 'skipped';
+  return job.status === 'blocked' || job.status === 'paused' ? 'warning' : 'queued';
 }
 
 /** Icon for one stage run (undefined = not started). */
@@ -83,6 +94,7 @@ export function runIcon(status: string | undefined): IconKind {
   if (status === 'running') return 'running';
   if (status === 'succeeded') return 'done';
   if (status === 'failed' || status === 'needs_attention') return 'failed';
-  if (status === 'skipped') return 'skipped';
+  if (status === 'blocked') return 'warning';
+  if (status === 'skipped' || status === 'stopped') return 'skipped';
   return 'queued';
 }

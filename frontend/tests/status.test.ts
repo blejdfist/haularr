@@ -2,15 +2,12 @@ import { describe, it, expect } from 'vitest';
 import { STATUS_GROUPS, groupOf, badgeColor, sourceHealth } from '../src/lib/status';
 
 const ALL = [
-  'queued', 'waiting', 'running', 'waiting_source', 'waiting_transfer', 'waiting_library', 'waiting_approval',
-  'waiting_external', 'retry_wait', 'paused',
-  'needs_attention', 'failed', 'completed', 'completed_with_warnings', 'cancelled', 'skipped',
+  'queued', 'waiting', 'running', 'blocked', 'paused', 'needs_attention', 'completed', 'cancelled', 'skipped',
 ];
 
 describe('status', () => {
   it('groups statuses', () => {
-    expect(groupOf('retry_wait')).toBe('active');
-    expect(groupOf('waiting_approval')).toBe('active');
+    expect(groupOf('blocked')).toBe('active');
     expect(groupOf('needs_attention')).toBe('failed');
     expect(groupOf('cancelled')).toBe('done');
     expect(groupOf('bogus')).toBeNull();
@@ -23,12 +20,10 @@ describe('status', () => {
     expect(Object.values(STATUS_GROUPS).flat().length).toBe(ALL.length);
   });
   it('badge colors', () => {
-    expect(badgeColor('failed')).toBe('red');
     expect(badgeColor('needs_attention')).toBe('red');
     expect(badgeColor('paused')).toBe('yellow');
     expect(badgeColor('running')).toBe('blue');
     expect(badgeColor('completed')).toBe('green');
-    expect(badgeColor('completed_with_warnings')).toBe('yellow');
     expect(badgeColor('skipped')).toBe('gray');
     expect(badgeColor('cancelled')).toBe('gray');
     expect(badgeColor('bogus')).toBe('gray');
@@ -55,16 +50,18 @@ import { jobIcon, runIcon } from '../src/lib/status';
 
 describe('icons', () => {
   it('maps job statuses', () => {
-    expect(jobIcon('running')).toBe('running');
-    expect(jobIcon('waiting_source')).toBe('running'); // downloading on the seedbox
-    expect(jobIcon('waiting_library')).toBe('queued');
-    expect(jobIcon('waiting_transfer', true)).toBe('warning');
-    expect(jobIcon('needs_attention')).toBe('failed');
-    expect(jobIcon('completed')).toBe('done');
+    expect(jobIcon({ status: 'running' })).toBe('running');
+    expect(jobIcon({ status: 'blocked', downloading: true })).toBe('running'); // downloading on the seedbox
+    expect(jobIcon({ status: 'blocked' })).toBe('warning');
+    expect(jobIcon({ status: 'paused' })).toBe('warning');
+    expect(jobIcon({ status: 'queued' })).toBe('queued');
+    expect(jobIcon({ status: 'needs_attention' })).toBe('failed');
+    expect(jobIcon({ status: 'completed' })).toBe('done');
   });
   it('maps stage runs', () => {
     expect(runIcon(undefined)).toBe('pending');
     expect(runIcon('succeeded')).toBe('done');
-    expect(runIcon('retry_wait')).toBe('queued');
+    expect(runIcon('blocked')).toBe('warning');
+    expect(runIcon('stopped')).toBe('skipped');
   });
 });

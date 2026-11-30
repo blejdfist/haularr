@@ -8,6 +8,8 @@ export interface Step {
   progress?: number;
   /** Why the step is waiting/failed; shown behind a warning icon. */
   reason?: string;
+  /** What happened, under the reason. */
+  detail?: string;
 }
 
 /** Current step: first not done/skipped, else the last one. */

@@ -1,14 +1,16 @@
 import { describe, it, expect } from 'vitest';
-import { jobSteps, PHASES, reasonFor } from '../src/lib/pipeline';
+import { detailFor, jobSteps, PHASES, reasonFor } from '../src/lib/pipeline';
 
 const states = (s: ReturnType<typeof jobSteps>) => s.map((x) => x.state);
+const blocked = (stage: string, reason: string, reason_detail?: string) =>
+  ({ status: 'blocked', stage, reason, reason_detail });
 
 describe('jobSteps', () => {
   it('has seven phases in order', () => {
     expect(PHASES.map((p) => p.label)).toEqual(['Download', 'Library', 'Transfer', 'Verify', 'Unpack', 'Import', 'Finish']);
   });
   it('waiting for a slot', () => {
-    const job = { status: 'waiting', stage: 'verify', error_detail: 'old error' };
+    const job = { status: 'waiting', stage: 'verify' };
     expect(jobSteps(job)[3].state).toBe('active');
     expect(reasonFor(job)).toBeUndefined(); // a reason would show the job as stuck
   });
@@ -21,22 +23,24 @@ describe('jobSteps', () => {
     expect(jobSteps({ status: 'queued', stage: 'check_library' })[1].state).toBe('active');
   });
   it('downloading on the seedbox is active with progress', () => {
-    expect(jobSteps({ status: 'waiting_source', stage: 'source_download' }, 40)[0]).toMatchObject({ state: 'active', progress: 40 });
+    const job = { ...blocked('source_download', 'source_not_ready'), downloading: true };
+    expect(jobSteps(job, 40)[0]).toMatchObject({ state: 'active', progress: 40 });
+    expect(reasonFor(job)).toBeUndefined();
   });
-  it('waiting for the library', () => {
-    expect(jobSteps({ status: 'waiting_library', stage: 'check_library' })[1]).toMatchObject({ state: 'waiting', reason: 'Not in library yet' });
+  it('leaves deciding what is downloading to the backend', () => {
+    expect(reasonFor(blocked('source_download', 'source_not_ready'))).toBe('Waiting for the source');
   });
-  it('waiting for approval', () => {
-    expect(jobSteps({ status: 'waiting_approval', stage: 'check_library' })[1]).toMatchObject({ state: 'waiting', reason: 'Waiting for you to start it' });
+  it('blocked shows the label with the detail', () => {
+    const job = blocked('check_library', 'not_in_library', 'Radarr has no match');
+    expect(jobSteps(job)[1]).toMatchObject({ state: 'waiting', reason: 'Not in library yet', detail: 'Radarr has no match' });
   });
-  it('waiting for fetch config', () => {
-    const s = jobSteps({ status: 'waiting_transfer', stage: 'transfer', error_code: 'no_transfer_config' });
-    expect(s[2]).toMatchObject({ state: 'waiting', reason: 'No fetch config on this source' });
+  it('drops a detail that repeats the label', () => {
+    expect(detailFor(blocked('check_library', 'not_in_library', 'Not in library yet'))).toBeUndefined();
   });
-  it('failed uses error_detail as reason', () => {
-    const s = jobSteps({ status: 'failed', stage: 'import', error_detail: 'no artist' });
+  it('needs attention is failed', () => {
+    const s = jobSteps({ status: 'needs_attention', stage: 'import', reason: 'rejected', reason_detail: 'no match' });
     expect(states(s)).toEqual(['done', 'done', 'done', 'done', 'done', 'failed', 'pending']);
-    expect(s[5].reason).toBe('no artist');
+    expect(s[5]).toMatchObject({ state: 'failed', reason: 'Library did not accept it', detail: 'no match' });
   });
   it('cancelled', () => {
     expect(jobSteps({ status: 'cancelled', stage: 'verify' })[3]).toMatchObject({ state: 'failed', reason: 'Cancelled' });
@@ -49,7 +53,7 @@ describe('jobSteps', () => {
   });
   it('progress only on active step', () => {
     expect(jobSteps({ status: 'running', stage: 'transfer' }, 40)[2].progress).toBe(40);
-    expect(jobSteps({ status: 'waiting_transfer', stage: 'transfer' }, 40)[2].progress).toBeUndefined();
+    expect(jobSteps(blocked('transfer', 'not_configured'), 40)[2].progress).toBeUndefined();
   });
   it('metered stages start at 0 before any progress arrives', () => {
     expect(jobSteps({ status: 'queued', stage: 'transfer' })[2].progress).toBe(0);

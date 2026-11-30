@@ -12,7 +12,9 @@ export type JobEvent = {
   id: string;
   status: string;
   stage: string;
-  error_code: string | null;
+  reason: string | null;
+  reason_detail: string | null;
+  downloading: boolean;
   download_bytes_done: number;
   download_bytes_total: number;
   stage_progress: { bytes_done?: number; bytes_total?: number } | null;

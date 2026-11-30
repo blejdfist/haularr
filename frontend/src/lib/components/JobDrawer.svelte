@@ -116,7 +116,7 @@
     const st: string | null = job?.status ?? null;
     untrack(() => {
       if (!st) landed = false;
-      else if (lastStatus && !DONE.includes(lastStatus) && DONE.includes(st)) landed = true;
+      else if (lastStatus && lastStatus !== 'completed' && st === 'completed') landed = true;
       lastStatus = st;
     });
   });
@@ -141,7 +141,6 @@
   };
   const fetched = $derived(job ? bytes({ bytes_done: job.download_bytes_done, bytes_total: job.download_bytes_total }) : null);
 
-  const DONE = ['completed', 'completed_with_warnings'];
   const size = fmtSize;
   const files = $derived<any[]>(job?.files ?? []);
 
@@ -208,8 +207,8 @@
         {#if st === 'check_library' && r?.progress?.eligibility}<LibraryVerdict progress={r.progress} />{/if}
         {#if list}<FileList {list} />{/if}
         <!-- The phase's banner below already says it when it is the job's own reason. -->
-        {#if r?.error_detail && r.error_detail !== s.reason}
-          <p class="mt-1 ms-6 text-xs text-red-700 dark:text-red-300" title={r.error_code}>{r.error_detail}</p>
+        {#if r?.reason_detail && r.reason_detail !== s.reason && r.reason_detail !== s.detail}
+          <p class="mt-1 ms-6 text-xs text-red-700 dark:text-red-300">{r.reason_detail}</p>
         {/if}
       </li>
     {/each}
@@ -223,7 +222,8 @@
       <StatusIcon kind={s.state === 'failed' ? 'failed' : 'warning'} class="mt-0.5 h-4 w-4" />
       <div class="min-w-0 break-words">
         {s.reason}
-        {#if job.error_code === 'no_transfer_config'}
+        {#if s.detail}<p class="mt-0.5 text-xs">{s.detail}</p>{/if}
+        {#if job.reason === 'not_configured'}
           <a href="/sources/" class="mt-1.5 block font-medium underline underline-offset-2">Open source settings</a>
         {/if}
       </div>
@@ -260,9 +260,9 @@
         </div>
         <p class="mt-2 flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400">
           Created {ago(job.created_at)}
-          {#if DONE.includes(job.status) && job.ended_at}
+          {#if job.status === 'completed' && job.ended_at}
             <span aria-hidden="true">·</span>
-            <StatusIcon kind={job.status === 'completed' ? 'done' : 'warning'} draw={landed} class="h-3.5 w-3.5" />
+            <StatusIcon kind="done" draw={landed} class="h-3.5 w-3.5" />
             <span class="text-gray-700 dark:text-gray-200"
               >Done in {dur((parseUtc(job.ended_at).getTime() - parseUtc(job.created_at).getTime()) / 1000, false)}</span
             >
@@ -279,7 +279,7 @@
           <Button size="xs" disabled={busy} onclick={() => act(endpoints.jobs.retry)}>Retry</Button>
           <Button size="xs" color="alternative" disabled={busy} onclick={() => act(endpoints.jobs.retryImport)}>Retry import</Button>
         {/if}
-        {#if job.status === 'waiting_approval'}
+        {#if job.status === 'blocked' && job.reason === 'approval'}
           <Button size="xs" disabled={busy} onclick={() => act(endpoints.jobs.approve)}>Start</Button>
         {/if}
         {#if ['source_download', 'check_library'].includes(job.stage) && !['waiting', 'running', 'cancelled'].includes(job.status) && !job.config_snapshot?.skip_library}
@@ -291,7 +291,7 @@
             onclick={() => act(endpoints.jobs.skipLibrary)}>Skip library check</Button
           >
         {/if}
-        {#if !['waiting', 'running', 'queued', 'waiting_source'].includes(job.status)}
+        {#if !['waiting', 'running', 'queued'].includes(job.status) && !job.downloading}
           <Button
             size="xs"
             color="alternative"

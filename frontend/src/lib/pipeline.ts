@@ -1,4 +1,5 @@
 import type { Step, StepState } from '$lib/components/steps/types';
+import { REASON_LABELS } from './status';
 
 /** Backend job stages grouped into the phases shown to the user. */
 export const PHASES = [
@@ -15,14 +16,8 @@ const STATE: Record<string, StepState> = {
   running: 'active',
   queued: 'active',
   waiting: 'active', // claimed, no free task slot yet; shows like queued, not as stuck
-  waiting_source: 'active', // downloading on the seedbox
-  waiting_transfer: 'waiting',
-  waiting_library: 'waiting',
-  waiting_approval: 'waiting',
-  waiting_external: 'waiting',
-  retry_wait: 'waiting',
+  blocked: 'waiting', // except while downloading on the seedbox, see jobSteps
   paused: 'waiting',
-  failed: 'failed',
   needs_attention: 'failed',
   cancelled: 'failed',
 };
@@ -30,21 +25,30 @@ const STATE: Record<string, StepState> = {
 /** Stages that report byte progress; while active they start at 0% instead of showing no progress. */
 const METERED = ['source_download', 'transfer', 'extract'];
 
-type JobLike = { status: string; stage: string; error_code?: string | null; error_detail?: string | null };
+type JobLike = {
+  status: string;
+  stage: string;
+  downloading?: boolean;
+  reason?: string | null;
+  reason_detail?: string | null;
+};
 
+/** The line saying why the job is stuck. */
 export function reasonFor(job: JobLike): string | undefined {
   if (job.status === 'cancelled') return 'Cancelled';
   if (job.status === 'paused') return 'Paused';
-  if (job.status === 'waiting_library') return 'Not in library yet';
-  if (job.status === 'waiting_approval') return 'Waiting for you to start it';
-  if (job.status === 'waiting') return undefined; // an earlier attempt's error no longer applies
-  if (job.error_detail) return job.error_detail;
-  if (job.error_code === 'no_transfer_config') return 'No fetch config on this source';
-  return undefined;
+  if (!job.reason || job.downloading) return undefined;
+  return REASON_LABELS[job.reason] ?? job.reason;
+}
+
+/** What happened, when it says more than the reason line. */
+export function detailFor(job: JobLike): string | undefined {
+  const reason = reasonFor(job);
+  return reason && job.reason_detail !== reason ? (job.reason_detail ?? undefined) : undefined;
 }
 
 export function jobSteps(job: JobLike, progress?: number): Step[] {
-  const state = STATE[job.status];
+  const state = job.downloading ? 'active' : STATE[job.status];
   const cur = Math.max(0, PHASES.findIndex((p) => p.stages.includes(job.stage)));
   return PHASES.map((p, i): Step => {
     const base = { key: p.key, label: p.label };
@@ -53,7 +57,7 @@ export function jobSteps(job: JobLike, progress?: number): Step[] {
     if (i > cur) return { ...base, state: 'pending' };
     // Live progress (seedbox download, transfer or extract) belongs to whichever phase is running.
     if (state === 'active') return { ...base, state, progress: progress ?? (METERED.includes(job.stage) ? 0 : undefined) };
-    return { ...base, state, reason: reasonFor(job) };
+    return { ...base, state, reason: reasonFor(job), detail: detailFor(job) };
   });
 }
 

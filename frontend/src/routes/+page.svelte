@@ -6,7 +6,7 @@
   import { endpoints, type Job } from '$lib/api/client';
   import { STATUS_GROUPS, jobIcon, ago, groupCount as sum } from '$lib/status';
   import { subscribe, coalesce, type JobEvent } from '$lib/live';
-  import { jobSteps, reasonFor } from '$lib/pipeline';
+  import { jobSteps, reasonFor, detailFor } from '$lib/pipeline';
   import StatusIcon from '$lib/components/StatusIcon.svelte';
   import StepDots from '$lib/components/steps/StepDots.svelte';
   import JobDrawer from '$lib/components/JobDrawer.svelte';
@@ -34,7 +34,6 @@
   let progress = $state<Record<string, { stage: string; pct: number }>>({});
   // Jobs seen finishing while the page is open: their row acknowledges the arrival once.
   let arrived = $state<Record<string, true>>({});
-  const DONE = ['completed', 'completed_with_warnings'];
   // Tables sit on the page, not in a card: a quiet label row, hairlines between rows.
   const HEAD_ROW = 'border-b border-gray-200 dark:border-gray-800 text-xs text-gray-500 dark:text-gray-400';
   const TH = 'px-4 pt-1 pb-2.5 font-medium';
@@ -72,10 +71,10 @@
   const shownJobs = $derived(jobs.filter((j) => !q || (j.title ?? '').toLowerCase().includes(q)));
   const shownSkipped = $derived(skipped.filter((i) => !q || (i.title ?? '').toLowerCase().includes(q)));
 
-  // Last status|stage seen per job: a change there (or a job we have not seen) means the list,
+  // Last status|stage|reason seen per job: a change there (or a job we have not seen) means the list,
   // its order or the stat cards may change, so refetch. Progress alone is patched in place.
   let seen = new Map<string, string>();
-  const key = (j: { status: string; stage: string }) => `${j.status}|${j.stage}`;
+  const key = (j: { status: string; stage: string; reason?: string | null }) => `${j.status}|${j.stage}|${j.reason ?? ''}`;
 
   async function load() {
     const f = filter;
@@ -117,7 +116,7 @@
         if (e.progress != null) progress[e.id] = { stage: e.stage, pct: e.progress };
         else delete progress[e.id];
         const prev = seen.get(e.id);
-        if (prev && DONE.includes(e.status) && !DONE.includes(prev.split('|')[0])) {
+        if (prev && e.status === 'completed' && prev.split('|')[0] !== 'completed') {
           arrived[e.id] = true;
           setTimeout(() => delete arrived[e.id], 2500);
         }
@@ -255,8 +254,8 @@
       <tbody class="divide-y divide-gray-200 dark:divide-gray-800">
         {#each shownJobs as j (j.id)}
           {@const reason = reasonFor(j)}
-          {@const kind = jobIcon(j.status, !!reason)}
-          {@const problem = kind === 'warning' || kind === 'failed' ? reason : undefined}
+          {@const kind = jobIcon(j)}
+          {@const problem = kind === 'warning' || kind === 'failed' ? (detailFor(j) ?? reason) : undefined}
           <tr
             class="cursor-pointer transition-colors duration-150 hover:bg-gray-100 dark:hover:bg-gray-800/50 focus-visible:bg-gray-100 dark:focus-visible:bg-gray-800/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-500 {arrived[j.id] ? 'arrived' : ''}"
             tabindex="0"

@@ -159,8 +159,9 @@ export interface LibraryInput {
 export interface Job {
   id: string;
   status: string;
-  error_code?: string | null;
-  error_detail?: string | null;
+  reason?: string | null;
+  reason_detail?: string | null;
+  downloading?: boolean;
   stage: string;
   title: string | null;
   library_name: string | null;
