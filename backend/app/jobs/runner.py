@@ -22,13 +22,13 @@ from app.database.models import Job
 from app.database.repositories import JobRepository
 from app.database.session import get_session_factory
 from app.domain.models import (
-    EligibilityStatus,
     JobStage,
     JobStatus,
     StageRunStatus,
     TransferStatus,
 )
 from app.jobs.stages.base import Stage, StageResult
+from app.jobs.stages.check_library import CheckLibraryStage
 from app.jobs.stages.cleanup import CleanupStage
 from app.jobs.stages.extract import ExtractStage
 from app.jobs.stages.helpers import item_title_from_job
@@ -50,15 +50,8 @@ def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
-# Library verdicts that stop the job at check_library: (error_code, detail). The scheduler
-# turns the first two into a waiting status / skipped (see scheduler._PARKED).
-_LIBRARY_VERDICTS = {
-    EligibilityStatus.NOT_REGISTERED.value: ("not_registered", "Not in library yet"),
-    EligibilityStatus.ALREADY_AVAILABLE.value: ("already_available", "Already in library"),
-    EligibilityStatus.NEEDS_REVIEW.value: ("needs_review", "Library needs review"),
-}
-
 _STAGE_CLASSES: dict[str, type[Stage]] = {
+    JobStage.CHECK_LIBRARY.value: CheckLibraryStage,
     JobStage.VERIFY.value: VerifyStage,
     JobStage.EXTRACT.value: ExtractStage,
     JobStage.MOVE.value: MoveStage,
@@ -192,7 +185,6 @@ class JobRunner:
 
             return stage_class.pool, run_class
         handlers = {
-            JobStage.CHECK_LIBRARY.value: self._stage_check_library,
             JobStage.TRANSFER.value: self._stage_transfer,
             JobStage.INSPECT_IMPORT.value: self._stage_inspect_import,
             JobStage.IMPORT.value: self._stage_import,
@@ -243,55 +235,6 @@ class JobRunner:
             source_id = job.config_snapshot_json.get("source_id")
             source = await session.get(SourceInstance, source_id) if source_id else None
             return source.default_transfer_id if source else None
-
-    async def _stage_check_library(self, job: Any, stage_run_id: str) -> StageResult:
-        """Ask the library (fresh, no cached verdict) whether this release is wanted, then gate on the rule."""
-        from app.database.models import LibraryInstance, SourceItem, SourceLabelRule
-        from app.services import classification
-
-        if job.config_snapshot_json.get("skip_library"):
-            await self._update_progress(stage_run_id, {"eligibility": "skipped_by_user"})
-            return StageResult(StageRunStatus.SUCCEEDED)
-
-        async with get_session_factory(self.settings)() as session:
-            item = await session.get(SourceItem, job.source_item_id)
-            rule = await session.get(SourceLabelRule, job.rule_id)
-            if not item or not rule:
-                return StageResult(
-                    StageRunStatus.FAILED,
-                    "item_not_found",
-                    "Source item or tag rule not found",
-                    False,
-                )
-            library = (
-                await session.get(LibraryInstance, rule.library_instance_id)
-                if rule.library_instance_id
-                else None
-            )
-            await session.commit()  # frees the connection while the library is asked
-            eligibility = await classification.classify_item(
-                session, item, rule, library, self._get_master_key()
-            )
-            automatic = rule.automatic_processing
-            summary = await _library_summary(session, item, library)
-            await session.commit()
-
-        await self._update_progress(stage_run_id, {"eligibility": eligibility, **summary})
-        if eligibility == EligibilityStatus.WAITING_LIBRARY.value:
-            return StageResult(
-                StageRunStatus.FAILED, "library_unreachable", "Library unreachable", True
-            )
-        parked = _LIBRARY_VERDICTS.get(eligibility)
-        if parked:
-            return StageResult(StageRunStatus.NEEDS_ATTENTION, *parked, False)
-        if not automatic and not job.config_snapshot_json.get("approved"):
-            return StageResult(
-                StageRunStatus.NEEDS_ATTENTION,
-                "awaiting_approval",
-                "Waiting for you to start it",
-                False,
-            )
-        return StageResult(StageRunStatus.SUCCEEDED)
 
     @task_runner.task(pool=pools.download)
     async def _stage_transfer(self, job: Any, stage_run_id: str) -> StageResult:
@@ -858,59 +801,6 @@ class JobRunner:
                 .values(progress_json=progress)  # StageRun has no updated_at column
             )
             await session.commit()
-
-
-async def _library_summary(session: Any, item: Any, library: Any) -> dict[str, Any]:
-    """What the library said about this release, from the rows classification just wrote:
-    the verdict's reason and evidence, and how the library parsed the name."""
-    from app.database.models import EligibilityCheck
-    from app.database.models import MediaMatch as MediaMatchModel
-
-    check = (
-        await session.execute(
-            select(EligibilityCheck)
-            .where(EligibilityCheck.source_item_id == item.id)
-            .order_by(EligibilityCheck.checked_at.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    match = (
-        await session.execute(
-            select(MediaMatchModel)
-            .where(MediaMatchModel.source_item_id == item.id)
-            .order_by(MediaMatchModel.matched_at.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-
-    out: dict[str, Any] = {
-        "library": f"{library.name} ({library.adapter_type})" if library else None,
-        "reason": check.reason if check else "",
-        "evidence": check.evidence_json if check else {},
-    }
-    if match:
-        p = match.parse_json or {}
-        parsed = {
-            # Radarr: movieTitles/year/edition; Sonarr: seriesTitle/seasonNumber/episodeNumbers.
-            "title": ", ".join(p.get("movieTitles") or [])
-            or p.get("movieTitle")
-            or p.get("seriesTitle"),
-            "year": p.get("year") or None,
-            "season": p.get("seasonNumber"),
-            "episodes": p.get("episodeNumbers") or None,
-            "full_season": p.get("fullSeason") or None,
-            "edition": p.get("edition") or None,
-            "quality": ((p.get("quality") or {}).get("quality") or {}).get("name"),
-            "group": p.get("releaseGroup"),
-        }
-        out["match"] = {
-            "media_type": match.media_type,
-            "catalog_id": match.catalog_id,
-            "episode_ids": len(match.episode_ids_json or []),
-            "confidence": match.confidence,
-            "parsed": {k: v for k, v in parsed.items() if v not in (None, "", [])},
-        }
-    return out
 
 
 def _rejection_summary(inspection: Any, ready_path: str) -> str:
