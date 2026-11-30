@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 from app.adapters.transfers import ftps
 from app.adapters.transfers.ftps import FTPSAdapter
-from app.jobs.runner import JobRunner
+from app.jobs.stages.transfer import TransferStage
 from app.security import encrypt_secret, get_or_create_master_key
 
 
@@ -17,7 +17,7 @@ def test_transfer_config_includes_decrypted_credentials(settings):
     transfer = SimpleNamespace(config_json={"tls_verify": False})
     endpoint = SimpleNamespace(host="ftp.x", port=2121, credential_ref=cred)
 
-    cfg = JobRunner(settings, "j", "transfer", "tok")._transfer_config(transfer, endpoint)
+    cfg = TransferStage(settings, None, "r").transfer_config(transfer, endpoint)
 
     assert cfg == {
         "tls_verify": False,

@@ -165,9 +165,9 @@ async def test_stage_run_is_closed_when_handler_crashes(app, settings, monkeypat
 
 
 @pytest.mark.asyncio
-async def test_update_progress_writes_stage_run(app, settings):
+async def test_report_writes_stage_run_progress(app, settings):
     from app.database.repositories import JobRepository
-    from app.jobs.runner import JobRunner
+    from app.jobs.stages.base import Stage
 
     _, job_id = await _job(settings)
     async with get_session_factory(settings)() as session:
@@ -175,7 +175,7 @@ async def test_update_progress_writes_stage_run(app, settings):
             job_id=job_id, stage="transfer", attempt=1, status="running"
         )
         await session.commit()
-    await JobRunner(settings, job_id, "transfer", "tok")._update_progress(run.id, {"files": 1})
+    await Stage(settings, None, run.id).report({"files": 1})
     [saved] = await _runs(settings, job_id)
     assert saved.progress_json == {"files": 1}
 

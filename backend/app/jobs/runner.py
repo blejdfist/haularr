@@ -1,32 +1,23 @@
-"""Job runner — executes a single job stage.
+"""Job runner — runs one stage of one job.
 
-Each stage implementation is idempotent and reconcileable. A stage decorated with a
-pool runs in one of its slots; the others only await the library.
+The stages are the classes in app.jobs.stages, each idempotent and reconcileable. One
+with a pool runs in one of its slots; the others only await the library.
 Stages run outside the DB transaction; progress is persisted periodically.
 """
 
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
-import os
-from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import update
 
-from app.database.models import Job
+from app.database.models import Job, StageRun
 from app.database.repositories import JobRepository
 from app.database.session import get_session_factory
-from app.domain.models import (
-    JobStage,
-    JobStatus,
-    StageRunStatus,
-    TransferStatus,
-)
+from app.domain.models import JobStage, JobStatus, StageRunStatus
 from app.jobs.stages.base import Stage, StageResult
 from app.jobs.stages.check_library import CheckLibraryStage
 from app.jobs.stages.cleanup import CleanupStage
@@ -34,15 +25,11 @@ from app.jobs.stages.extract import ExtractStage
 from app.jobs.stages.import_library import ImportStage
 from app.jobs.stages.inspect_import import InspectImportStage
 from app.jobs.stages.move import MoveStage
+from app.jobs.stages.transfer import TransferStage
 from app.jobs.stages.verify import VerifyStage
 from app.logging_buffer import job_name
-from app.processing.cleanup import sanitize_dirname
-from app.processing.publication import long_path
-from app.security import decrypt_secret
 from app.settings import Settings
-from app.task_runner import pools
 from app.task_runner import runner as task_runner
-from app.tasks.runner import Pool
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +40,7 @@ def _utcnow() -> datetime:
 
 _STAGE_CLASSES: dict[str, type[Stage]] = {
     JobStage.CHECK_LIBRARY.value: CheckLibraryStage,
+    JobStage.TRANSFER.value: TransferStage,
     JobStage.VERIFY.value: VerifyStage,
     JobStage.EXTRACT.value: ExtractStage,
     JobStage.MOVE.value: MoveStage,
@@ -60,8 +48,6 @@ _STAGE_CLASSES: dict[str, type[Stage]] = {
     JobStage.IMPORT.value: ImportStage,
     JobStage.CLEANUP.value: CleanupStage,
 }
-
-StageCall = Callable[[Any, str], Awaitable[StageResult]]
 
 
 class JobRunner:
@@ -73,7 +59,6 @@ class JobRunner:
         self.stage = stage
         self.worker_token = worker_token
         self._heartbeat_task: asyncio.Task | None = None
-        self._cancelled = False
         self.label = job_id  # "Title" (id) once the job is loaded, for log lines
 
     async def execute(self) -> StageResult | None:
@@ -82,12 +67,13 @@ class JobRunner:
         None: the job was no longer waiting for this claim when its turn came (paused,
         cancelled or claimed again), so nothing ran.
         """
-        pool, call = self._get_stage_handler()
+        stage_class = _STAGE_CLASSES.get(self.stage)
+        pool = stage_class.pool if stage_class else None
         self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
         try:
             if pool:
-                return await task_runner.run(pool, self._run_stage, call)
-            return await self._run_stage(call)
+                return await task_runner.run(pool, self._run_stage)
+            return await self._run_stage()
         finally:
             self._heartbeat_task.cancel()
             try:
@@ -95,8 +81,8 @@ class JobRunner:
             except asyncio.CancelledError:
                 pass
 
-    async def _run_stage(self, call: StageCall) -> StageResult | None:
-        """Mark the waiting job running and call the stage, recording the run."""
+    async def _run_stage(self) -> StageResult | None:
+        """Mark the waiting job running and run the stage, recording the run."""
         async with get_session_factory(self.settings)() as session:
             # Write first: SQLite refuses a read-then-write transaction beside another writer.
             started = await session.scalar(
@@ -126,7 +112,7 @@ class JobRunner:
             await session.commit()
 
         try:
-            result = await call(job, stage_run.id)
+            result = await self._call_stage(job, stage_run.id)
             await self._close_run(
                 stage_run.id, result.status.value, result.error_code, result.error_detail
             )
@@ -160,384 +146,18 @@ class JobRunner:
             )
             await session.commit()
 
-    def _get_stage_handler(self) -> tuple[Pool | None, StageCall]:
-        """Return the handler function for the current stage."""
+    async def _call_stage(self, job: Any, stage_run_id: str) -> StageResult:
         stage_class = _STAGE_CLASSES.get(self.stage)
-        if stage_class:
-
-            async def run_class(job: Any, stage_run_id: str) -> StageResult:
-                return await stage_class(self.settings, job, stage_run_id).run()
-
-            return stage_class.pool, run_class
-        handlers = {
-            JobStage.TRANSFER.value: self._stage_transfer,
-        }
-        handler: Any = handlers.get(self.stage, self._stage_unknown)
-        pool = getattr(handler, "pool", None)
-        return pool, handler.inline if pool else handler
-
-    # -----------------------------------------------------------------------
-    # Stage implementations
-    # -----------------------------------------------------------------------
-
-    async def _files_not_visible(
-        self, transfer: Any, endpoint: Any, item: Any, manifest: list
-    ) -> str | None:
-        """Why the manifest's files can't all be seen on the endpoint yet, or None when they can."""
-        from app.adapters.transfers import create_transfer_adapter
-        from app.domain.models import SourceItemDTO, SourceStatus
-
-        adapter = create_transfer_adapter(
-            transfer.id, transfer.adapter_type, self._transfer_config(transfer, endpoint)
-        )
-        source_item = SourceItemDTO(
-            remote_id=item.remote_id,
-            name=item.title,
-            labels=item.labels_json,
-            status=SourceStatus.COMPLETED,
-            remote_base_path=item.remote_path,
-        )
-        try:
-            remote = await adapter.inspect(
-                source_item, manifest, path_mappings=endpoint.path_mappings_json
-            )
-        except Exception as exc:
-            return f"Files not yet visible on transfer endpoint: {exc}"
-        missing = len(manifest) - len(remote.files)
-        if missing > 0:
-            return f"{missing} of {len(manifest)} files not yet visible on transfer endpoint"
-        return None
-
-    async def _live_transfer_id(self, job: Any) -> str | None:
-        from app.database.models import SourceInstance, SourceLabelRule
-
-        async with get_session_factory(self.settings)() as session:
-            rule = await session.get(SourceLabelRule, job.rule_id) if job.rule_id else None
-            if rule and rule.transfer_override_id:
-                return rule.transfer_override_id
-            source_id = job.config_snapshot_json.get("source_id")
-            source = await session.get(SourceInstance, source_id) if source_id else None
-            return source.default_transfer_id if source else None
-
-    @task_runner.task(pool=pools.download)
-    async def _stage_transfer(self, job: Any, stage_run_id: str) -> StageResult:
-        """Transfer files from the remote endpoint to Path A."""
-        config = job.config_snapshot_json
-        transfer_id = config.get("transfer_id")
-        temp_dir = config.get("temporary_directory", "/tmp")
-        if not transfer_id:
-            # Snapshot may predate the fetch config; resolve it live like discovery does
-            transfer_id = await self._live_transfer_id(job)
-        if not transfer_id:
-            # Scheduler parks this as waiting_transfer until fetch is configured
+        if not stage_class:
             return StageResult(
-                StageRunStatus.NEEDS_ATTENTION,
-                "no_transfer_config",
-                "Done on seedbox — no fetch configured",
-                False,
+                StageRunStatus.FAILED, "unknown_stage", f"Unknown stage: {self.stage}", False
             )
-
-        factory = get_session_factory(self.settings)
-
-        # Get source item
-        async with factory() as session:
-            from app.database.repositories import SourceItemRepository
-
-            item_repo = SourceItemRepository(session)
-            item = await item_repo.get(job.source_item_id)
-            if not item:
-                return StageResult(
-                    StageRunStatus.FAILED, "item_not_found", "Source item not found", False
-                )
-
-            # Get transfer config
-            from app.database.repositories import TransferRepository
-
-            transfer_repo = TransferRepository(session)
-            transfer = await transfer_repo.get(transfer_id)
-            if not transfer:
-                return StageResult(
-                    StageRunStatus.FAILED, "transfer_not_found", "Transfer not found", False
-                )
-
-            # Get source adapter to fetch file manifest
-            import json
-
-            from app.adapters.sources import create_source_adapter
-
-            # Get source instance for adapter config
-            from app.database.repositories import SourceRepository
-            from app.security import decrypt_secret
-
-            source_repo = SourceRepository(session)
-            source = await source_repo.get(item.source_id)
-            if not source:
-                return StageResult(
-                    StageRunStatus.FAILED, "source_not_found", "Source not found", False
-                )
-
-            # Build adapter config
-            source_config = dict(source.connection_config_json or {})
-            cred_ref = source.credential_ref or ""
-            if cred_ref.startswith("enc:"):
-                try:
-                    plaintext = decrypt_secret(cred_ref[4:], self._get_master_key())
-                    try:
-                        creds = json.loads(plaintext)
-                        if isinstance(creds, dict):
-                            source_config.update(creds)
-                        else:
-                            source_config["password"] = plaintext
-                    except json.JSONDecodeError:
-                        source_config["password"] = plaintext
-                except Exception:
-                    logger.warning("Could not decrypt source credentials")
-            elif cred_ref:
-                try:
-                    creds = json.loads(cred_ref)
-                    if isinstance(creds, dict):
-                        source_config.update(creds)
-                except json.JSONDecodeError:
-                    source_config["password"] = cred_ref
-
-            # Get transfer endpoints
-            endpoints = transfer.endpoints if hasattr(transfer, "endpoints") else []
-
-            # Build source adapter and get manifest
-            source_adapter = create_source_adapter(source.id, source.adapter_type, source_config)
-
-            # Get file manifest from source adapter
-            try:
-                manifest = await source_adapter.get_manifest(item.remote_id)
-            except Exception as exc:
-                logger.error("Failed to get file manifest: %s", exc)
-                return StageResult(StageRunStatus.FAILED, "manifest_error", str(exc), True)
-
-            if not manifest:
-                return StageResult(
-                    StageRunStatus.NEEDS_ATTENTION,
-                    "no_files",
-                    "No completed files found in source manifest",
-                    True,
-                )
-
-            # Seedbox done doesn't mean the files are reachable yet (e.g. a mover still
-            # copying them); wait and retry rather than failing transfers one by one.
-            if endpoints:
-                waiting = await self._files_not_visible(transfer, endpoints[0], item, manifest)
-                if waiting:
-                    return StageResult(StageRunStatus.FAILED, "waiting_for_source", waiting, True)
-
-            # One job_files row per manifest file up front, so every expected file shows
-            # (pending) before its transfer starts. Rows from earlier attempts are reused.
-            job_repo = JobRepository(session)
-            from app.database.models import JobFile
-
-            rows = {
-                f.remote_relpath: f
-                for f in (
-                    await session.execute(select(JobFile).where(JobFile.job_id == self.job_id))
-                ).scalars()
-            }
-            for file_dto in manifest:
-                row = rows.get(file_dto.relative_path)
-                if row is None:
-                    row = JobFile(job_id=self.job_id, remote_relpath=file_dto.relative_path)
-                    session.add(row)
-                    rows[file_dto.relative_path] = row
-                if row.transfer_status != TransferStatus.COMPLETED.value:
-                    row.transfer_status = TransferStatus.PENDING.value
-                    row.bytes_received = 0
-                row.size_bytes = file_dto.size_bytes
-            await session.flush()
-            existing_files = {rel: row.id for rel, row in rows.items()}
-
-            total_bytes = sum(f.size_bytes for f in manifest)
-            await job_repo.update(self.job_id, download_bytes_total=total_bytes)
-            await session.commit()
-
-        # Download each file
-        # Use the transfer adapter to download files to Path A
-        # Mirror the remote item: a single-file torrent is just that file in the
-        # in-progress folder, a multi-file one is its folder.
-        local_base = Path(temp_dir) / sanitize_dirname(item.title)
-        single = len(manifest) == 1 and manifest[0].relative_path == item.title
-
-        bytes_done = 0
-        for file_dto in manifest:
-            if self._cancelled:
-                return StageResult(StageRunStatus.FAILED, "cancelled", "Download cancelled", False)
-
-            local_path = local_base if single else local_base / file_dto.relative_path
-            local_rel = local_path.relative_to(temp_dir).as_posix()
-            local_path = long_path(local_path)
-            local_path.parent.mkdir(parents=True, exist_ok=True)
-            part_path = str(local_path) + ".part"
-
-            # Finished by an earlier attempt (e.g. one that crashed afterwards): don't fetch again.
-            if local_path.exists() and local_path.stat().st_size == file_dto.size_bytes:
-                logger.info("Already downloaded: %s", file_dto.relative_path)
-                bytes_done = await self._record_file(
-                    file_dto, local_rel, existing_files, bytes_done, total_bytes, stage_run_id
-                )
-                continue
-
-            # Check for existing .part file for resume
-            resume_offset = 0
-            if os.path.exists(part_path):
-                resume_offset = os.path.getsize(part_path)
-                logger.info("Resuming %s from offset %d", file_dto.relative_path, resume_offset)
-
-            # Build transfer config from first available endpoint
-            if not endpoints:
-                return StageResult(
-                    StageRunStatus.FAILED, "no_endpoints", "No transfer endpoints configured", False
-                )
-
-            endpoint = endpoints[0]  # For now, use first endpoint
-
-            transfer_config = self._transfer_config(transfer, endpoint)
-
-            from app.adapters.transfers import create_transfer_adapter
-
-            transfer_adapter = create_transfer_adapter(
-                transfer_id, transfer.adapter_type, transfer_config
-            )
-
-            file_id = existing_files[file_dto.relative_path]
-            await self._set_file(
-                file_id,
-                transfer_status=TransferStatus.IN_PROGRESS.value,
-                bytes_received=resume_offset,
-            )
-
-            async def report(progress: tuple[int, int]) -> None:
-                received = progress[0]
-                # Late binding is intended: watch() finishes before the loop moves on.
-                await self._set_download_bytes(bytes_done + received, file_id, received)  # noqa: B023
-
-            try:
-                result = await transfer_adapter.transfer_file(
-                    remote_file=file_dto,
-                    remote_base_path=item.remote_path,
-                    destination_part_path=part_path,
-                    resume_offset=resume_offset,
-                    path_mappings=endpoint.path_mappings_json if endpoint else None,
-                ).watch(report, every=2)
-            except Exception:
-                await self._set_file(file_id, transfer_status=TransferStatus.FAILED.value)
-                raise
-
-            if not result.success:
-                await self._set_file(file_id, transfer_status=TransferStatus.FAILED.value)
-                return StageResult(
-                    StageRunStatus.FAILED,
-                    "transfer_failed",
-                    result.error or "Transfer failed",
-                    True,
-                )
-
-            # Verify size
-            if os.path.exists(part_path):
-                actual_size = os.path.getsize(part_path)
-                if actual_size != file_dto.size_bytes:
-                    logger.warning(
-                        "Size mismatch for %s: expected %d got %d",
-                        file_dto.relative_path,
-                        file_dto.size_bytes,
-                        actual_size,
-                    )
-                    await self._set_file(file_id, transfer_status=TransferStatus.FAILED.value)
-                    return StageResult(
-                        StageRunStatus.FAILED,
-                        "size_mismatch",
-                        f"File {file_dto.relative_path} size mismatch",
-                        True,
-                    )
-
-                # Atomic .part → final; replace (not rename) so a stale final file can't block it on Windows
-                os.replace(part_path, str(local_path))
-
-            bytes_done = await self._record_file(
-                file_dto, local_rel, existing_files, bytes_done, total_bytes, stage_run_id
-            )
-
-        return StageResult(StageRunStatus.SUCCEEDED)
-
-    async def _record_file(
-        self,
-        file_dto: Any,
-        local_rel: str,
-        existing_files: dict,
-        bytes_done: int,
-        total_bytes: int,
-        stage_run_id: str,
-    ) -> int:
-        """Mark a file downloaded (one row per file across retries); returns the new bytes_done."""
-        from app.database.models import JobFile
-
-        bytes_done += file_dto.size_bytes
-        async with get_session_factory(self.settings)() as session:
-            prev_id = existing_files.get(file_dto.relative_path)
-            job_file = await session.get(JobFile, prev_id) if prev_id else None
-            if job_file is None:
-                job_file = JobFile(job_id=self.job_id, remote_relpath=file_dto.relative_path)
-                session.add(job_file)
-            job_file.size_bytes = file_dto.size_bytes
-            job_file.local_relpath = local_rel  # relative to the in-progress folder
-            job_file.bytes_received = file_dto.size_bytes
-            job_file.transfer_status = TransferStatus.COMPLETED.value
-            job_file.verified_at = _utcnow()
-            await JobRepository(session).update(self.job_id, download_bytes_done=bytes_done)
-            await session.commit()
-        # Separate session after commit: a second writer inside the first one locks SQLite.
-        await self._update_progress(
-            stage_run_id,
-            {
-                "file": file_dto.relative_path,
-                "bytes_done": bytes_done,
-                "bytes_total": total_bytes,
-            },
-        )
-        return bytes_done
-
-    async def _stage_unknown(self, job: Any, stage_run_id: str) -> StageResult:
-        """Unknown stage handler."""
-        return StageResult(
-            StageRunStatus.FAILED, "unknown_stage", f"Unknown stage: {self.stage}", False
-        )
-
-    # -----------------------------------------------------------------------
-    # Helpers
-    # -----------------------------------------------------------------------
-
-    def _transfer_config(self, transfer: Any, endpoint: Any) -> dict[str, Any]:
-        """Adapter config for an endpoint: transfer settings + host/port + decrypted credentials."""
-        config = {**transfer.config_json, "host": endpoint.host, "port": endpoint.port}
-        cred_ref = endpoint.credential_ref
-        if isinstance(cred_ref, str) and cred_ref.startswith("enc:"):
-            try:
-                config.update(json.loads(decrypt_secret(cred_ref[4:], self._get_master_key())))
-            except Exception:
-                logger.warning("Could not decrypt credentials for endpoint %s", endpoint.host)
-        return config
-
-    def _get_master_key(self) -> bytes:
-        """Get the master encryption key from app state."""
-        # This is set on the app state during lifespan startup
-        # For test purposes, we can also read it from the config dir
-        from app.security import get_or_create_master_key
-
-        return get_or_create_master_key(self.settings.config_dir)
+        return await stage_class(self.settings, job, stage_run_id).run()
 
     async def _close_run(
         self, run_id: str, status: str, error_code: str, error_detail: str
     ) -> None:
         """Record a stage run's outcome; without this every attempt stays 'running' forever."""
-        from sqlalchemy import update
-
-        from app.database.models import StageRun
-
         async with get_session_factory(self.settings)() as session:
             await session.execute(
                 update(StageRun)
@@ -548,38 +168,5 @@ class JobRunner:
                     error_code=error_code or None,
                     error_detail=error_detail or None,
                 )
-            )
-            await session.commit()
-
-    async def _set_download_bytes(self, n: int, file_id: str, file_bytes: int) -> None:
-        """Progress of the job and of the file being transferred, in one write."""
-        from app.database.models import JobFile
-
-        async with get_session_factory(self.settings)() as session:
-            await JobRepository(session).update(self.job_id, download_bytes_done=n)
-            await session.execute(
-                update(JobFile).where(JobFile.id == file_id).values(bytes_received=file_bytes)
-            )
-            await session.commit()
-
-    async def _set_file(self, file_id: str, **values: Any) -> None:
-        from app.database.models import JobFile
-
-        async with get_session_factory(self.settings)() as session:
-            await session.execute(update(JobFile).where(JobFile.id == file_id).values(**values))
-            await session.commit()
-
-    async def _update_progress(self, stage_run_id: str, progress: dict[str, Any]) -> None:
-        """Update stage_run progress in DB."""
-        factory = get_session_factory(self.settings)
-        async with factory() as session:
-            from sqlalchemy import update
-
-            from app.database.models import StageRun
-
-            await session.execute(
-                update(StageRun)
-                .where(StageRun.id == stage_run_id)
-                .values(progress_json=progress)  # StageRun has no updated_at column
             )
             await session.commit()
