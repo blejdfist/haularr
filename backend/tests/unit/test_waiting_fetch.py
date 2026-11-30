@@ -131,12 +131,12 @@ async def _runs(settings, job_id):
 
 @pytest.mark.asyncio
 async def test_stage_run_is_closed_with_result(app, settings, monkeypatch):
-    from app.domain.models import StageRunStatus
     from app.jobs.runner import JobRunner, StageResult
+    from app.jobs.stages.base import Stage
     from app.jobs.stages.cleanup import CleanupStage
 
     async def ok(self):
-        return StageResult(StageRunStatus.SUCCEEDED)
+        return StageResult(Stage.Status.SUCCEEDED)
 
     monkeypatch.setattr(CleanupStage, "run", ok)
     _, job_id = await _job(settings)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from app.domain.models import StageRunStatus
 from app.jobs.stages.base import Stage, StageResult
 from app.jobs.stages.helpers import completed_dir, downloaded_item_path
 from app.processing.publication import PublicationResult, publish_item
@@ -32,5 +31,5 @@ class MoveStage(Stage):
 
     def verdict(self, result: PublicationResult) -> StageResult:
         if not result.success:
-            return StageResult(StageRunStatus.FAILED, "publish_failed", result.error, True)
-        return StageResult(StageRunStatus.SUCCEEDED)
+            return StageResult(Stage.Status.FAILED, "publish_failed", result.error, True)
+        return StageResult(Stage.Status.SUCCEEDED)

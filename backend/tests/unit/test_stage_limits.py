@@ -4,10 +4,10 @@ from unittest.mock import AsyncMock
 
 from app.database.models import Job
 from app.database.session import get_session_factory
-from app.domain.models import StageRunStatus
 from app.jobs.recovery import Recovery
 from app.jobs.runner import JobRunner, StageResult
 from app.jobs.scheduler import JobScheduler
+from app.jobs.stages.base import Stage
 from app.jobs.stages.check_library import CheckLibraryStage
 from app.jobs.stages.verify import VerifyStage
 from app.task_runner import pools
@@ -42,7 +42,7 @@ async def test_job_waits_for_a_slot_and_a_paused_one_never_starts(app, settings,
 
     async def hold(self):
         await gate.wait()
-        return StageResult(StageRunStatus.SUCCEEDED)
+        return StageResult(Stage.Status.SUCCEEDED)
 
     monkeypatch.setattr(VerifyStage, "run", hold)
     _, first = await _job(settings, "waiting", source_name="a")
@@ -67,13 +67,13 @@ async def test_job_waits_for_a_slot_and_a_paused_one_never_starts(app, settings,
     finally:  # the pools are shared with other tests
         pools.background.set_limit(limit)
 
-    assert done and done.status == StageRunStatus.SUCCEEDED and skipped is None
+    assert done and done.status == Stage.Status.SUCCEEDED and skipped is None
     assert (await _get(settings, second)).status == "paused"
 
 
 async def test_a_burst_of_jobs_all_start(app, settings, monkeypatch):
     async def ok(self):
-        return StageResult(StageRunStatus.SUCCEEDED)
+        return StageResult(Stage.Status.SUCCEEDED)
 
     monkeypatch.setattr(CheckLibraryStage, "run", ok)
     ids = [(await _job(settings, "waiting", source_name=str(n)))[1] for n in range(200)]
@@ -82,7 +82,7 @@ async def test_a_burst_of_jobs_all_start(app, settings, monkeypatch):
         *(JobRunner(settings, i, "check_library", "tok").execute() for i in ids)
     )
 
-    assert {r and r.status for r in results} == {StageRunStatus.SUCCEEDED}
+    assert {r and r.status for r in results} == {Stage.Status.SUCCEEDED}
 
 
 async def test_writes_outlast_a_burst_of_jobs(app, settings):

@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from app.domain.models import StageRunStatus
 from app.jobs.stages.base import Stage, StageResult
 from app.jobs.stages.helpers import downloaded_item_path
 from app.processing.extraction import (
@@ -42,21 +41,21 @@ class ExtractStage(Stage):
         if not self.item_path.exists():
             return self.missing_item()
         if self.item_path.is_file():
-            return StageResult(StageRunStatus.SKIPPED)
+            return StageResult(Stage.Status.SKIPPED)
         await remove_stale_staging(self.item_path)  # leftovers of a crashed extraction
         archives = await find_archives(self.item_path)
         if not archives:
-            return StageResult(StageRunStatus.SKIPPED)
+            return StageResult(Stage.Status.SKIPPED)
         await self.measure_item()
         failure = await self.unpack_all(archives)
         if failure:
             return failure
         await self.report_done()
-        return StageResult(StageRunStatus.SUCCEEDED)
+        return StageResult(Stage.Status.SUCCEEDED)
 
     def missing_item(self) -> StageResult:
         return StageResult(
-            StageRunStatus.FAILED,
+            Stage.Status.FAILED,
             "no_files",
             f"Downloaded item not found: {plain_path(self.item_path)}",
             False,
@@ -93,7 +92,7 @@ class ExtractStage(Stage):
         if not result.success:
             await self.report({"archives": self.unpacked})
             return StageResult(
-                StageRunStatus.NEEDS_ATTENTION,
+                Stage.Status.NEEDS_ATTENTION,
                 "extraction_failed",
                 f"{archive.name}: {result.error}",
                 True,  # Some extraction errors are retryable

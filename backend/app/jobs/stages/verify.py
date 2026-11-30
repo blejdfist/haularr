@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.domain.models import StageRunStatus
 from app.jobs.stages.base import Stage, StageResult
 from app.jobs.stages.helpers import downloaded_item_path
 from app.processing.publication import plain_path
@@ -31,7 +30,7 @@ class VerifyStage(Stage):
 
     def missing_item(self) -> StageResult:
         return StageResult(
-            StageRunStatus.NEEDS_ATTENTION,
+            Stage.Status.NEEDS_ATTENTION,
             "no_files",
             f"Downloaded item not found: {plain_path(self.item_path)}",
             False,
@@ -70,16 +69,16 @@ class VerifyStage(Stage):
         if result.failed:
             names = "; ".join(f[0] for f in result.failed[:3])
             return StageResult(
-                StageRunStatus.FAILED,
+                Stage.Status.FAILED,
                 "verification_failed",
                 f"Verification failed: {len(result.failed)} files failed ({names})",
                 True,
             )
         if result.missing:
             return StageResult(
-                StageRunStatus.FAILED,
+                Stage.Status.FAILED,
                 "files_missing",
                 f"Missing files: {', '.join(result.missing[:3])}",
                 True,
             )
-        return StageResult(StageRunStatus.SUCCEEDED)
+        return StageResult(Stage.Status.SUCCEEDED)

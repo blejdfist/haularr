@@ -26,13 +26,7 @@ from app.database.repositories import (
     TransferRepository,
 )
 from app.database.session import get_session_factory
-from app.domain.models import (
-    RemoteFileDTO,
-    SourceItemDTO,
-    SourceStatus,
-    StageRunStatus,
-    TransferStatus,
-)
+from app.domain.models import RemoteFileDTO, SourceItemDTO, SourceStatus, TransferStatus
 from app.jobs.stages.base import Stage, StageResult
 from app.jobs.stages.helpers import temporary_dir
 from app.processing.cleanup import sanitize_dirname
@@ -74,12 +68,12 @@ class TransferStage(Stage):
         # Seedbox done doesn't mean the files are reachable yet (e.g. a mover still
         # copying them); wait and retry rather than failing transfers one by one.
         if self.transfer.endpoints and (waiting := await self.files_not_visible()):
-            return StageResult(StageRunStatus.FAILED, "waiting_for_source", waiting, True)
+            return StageResult(Stage.Status.FAILED, "waiting_for_source", waiting, True)
         await self.list_files()
         for file in self.manifest:
             if failure := await self.download(file):
                 return failure
-        return StageResult(StageRunStatus.SUCCEEDED)
+        return StageResult(Stage.Status.SUCCEEDED)
 
     async def live_transfer_id(self) -> str | None:
         async with get_session_factory(self.settings)() as session:
@@ -94,7 +88,7 @@ class TransferStage(Stage):
     def no_transfer_config(self) -> StageResult:
         # Scheduler parks this as waiting_transfer until fetch is configured
         return StageResult(
-            StageRunStatus.NEEDS_ATTENTION,
+            Stage.Status.NEEDS_ATTENTION,
             "no_transfer_config",
             "Done on seedbox — no fetch configured",
             False,
@@ -106,17 +100,17 @@ class TransferStage(Stage):
             item = await SourceItemRepository(session).get(self.job.source_item_id)
             if not item:
                 return StageResult(
-                    StageRunStatus.FAILED, "item_not_found", "Source item not found", False
+                    Stage.Status.FAILED, "item_not_found", "Source item not found", False
                 )
             transfer = await TransferRepository(session).get(transfer_id)
             if not transfer:
                 return StageResult(
-                    StageRunStatus.FAILED, "transfer_not_found", "Transfer not found", False
+                    Stage.Status.FAILED, "transfer_not_found", "Transfer not found", False
                 )
             source = await SourceRepository(session).get(item.source_id)
             if not source:
                 return StageResult(
-                    StageRunStatus.FAILED, "source_not_found", "Source not found", False
+                    Stage.Status.FAILED, "source_not_found", "Source not found", False
                 )
         self.item, self.transfer, self.source = item, transfer, source
         return None
@@ -130,10 +124,10 @@ class TransferStage(Stage):
             self.manifest = await adapter.get_manifest(self.item.remote_id)
         except Exception as exc:
             logger.error("Failed to get file manifest: %s", exc)
-            return StageResult(StageRunStatus.FAILED, "manifest_error", str(exc), True)
+            return StageResult(Stage.Status.FAILED, "manifest_error", str(exc), True)
         if not self.manifest:
             return StageResult(
-                StageRunStatus.NEEDS_ATTENTION,
+                Stage.Status.NEEDS_ATTENTION,
                 "no_files",
                 "No completed files found in source manifest",
                 True,
@@ -266,7 +260,7 @@ class TransferStage(Stage):
             logger.info("Resuming %s from offset %d", file.relative_path, resume_offset)
         if not self.transfer.endpoints:
             return StageResult(
-                StageRunStatus.FAILED, "no_endpoints", "No transfer endpoints configured", False
+                Stage.Status.FAILED, "no_endpoints", "No transfer endpoints configured", False
             )
         file_id = self.file_ids[file.relative_path]
         await self.set_file(
@@ -298,7 +292,7 @@ class TransferStage(Stage):
         if not result.success:
             await self.set_file(file_id, transfer_status=TransferStatus.FAILED)
             return StageResult(
-                StageRunStatus.FAILED,
+                Stage.Status.FAILED,
                 "transfer_failed",
                 result.error or "Transfer failed",
                 True,
@@ -324,7 +318,7 @@ class TransferStage(Stage):
                 transfer_status=TransferStatus.FAILED,
             )
             return StageResult(
-                StageRunStatus.FAILED,
+                Stage.Status.FAILED,
                 "size_mismatch",
                 f"File {file.relative_path} size mismatch",
                 True,

@@ -70,16 +70,6 @@ class JobStage(StrEnum):
     CLEANUP = "cleanup"
 
 
-class StageRunStatus(StrEnum):
-    QUEUED = "queued"
-    RUNNING = "running"
-    SUCCEEDED = "succeeded"
-    SKIPPED = "skipped"
-    RETRY_WAIT = "retry_wait"
-    FAILED = "failed"
-    NEEDS_ATTENTION = "needs_attention"
-
-
 class MediaType(StrEnum):
     SERIES = "series"
     MOVIE = "movie"

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.domain.models import StageRunStatus
 from app.jobs.stages.base import Stage, StageResult
 from app.jobs.stages.helpers import completed_dir, item_title_from_job, temporary_dir
 from app.processing.cleanup import CleanupResult, cleanup_path_a, cleanup_path_b
@@ -25,7 +24,7 @@ class CleanupStage(Stage):
         if not completed.success and not completed.skipped_b:
             return self.failed("cleanup_b_failed", completed)
         await self.report(self.in_progress_summary(in_progress) | self.completed_summary(completed))
-        return StageResult(StageRunStatus.SUCCEEDED)
+        return StageResult(Stage.Status.SUCCEEDED)
 
     async def clean_in_progress(self) -> CleanupResult:
         """Always safe to clean after a successful import."""
@@ -60,4 +59,4 @@ class CleanupStage(Stage):
 
     def failed(self, error_code: str, result: CleanupResult) -> StageResult:
         # Not retryable: don't delete again without someone looking.
-        return StageResult(StageRunStatus.NEEDS_ATTENTION, error_code, result.error, False)
+        return StageResult(Stage.Status.NEEDS_ATTENTION, error_code, result.error, False)

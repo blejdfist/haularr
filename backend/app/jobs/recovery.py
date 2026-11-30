@@ -15,7 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import Job, JobFile, StageRun
 from app.database.session import get_session_factory
-from app.domain.models import JobStatus, StageRunStatus, TransferStatus
+from app.domain.models import JobStatus, TransferStatus
+from app.jobs.stages.base import Stage
 from app.logging_buffer import job_name
 from app.settings import Settings
 
@@ -101,12 +102,12 @@ class Recovery:
                     select(StageRun).where(
                         and_(
                             StageRun.job_id == job.id,
-                            StageRun.status == StageRunStatus.RUNNING,
+                            StageRun.status == Stage.Status.RUNNING,
                         )
                     )
                 )
                 for run in active_runs.scalars().all():
-                    run.status = StageRunStatus.FAILED
+                    run.status = Stage.Status.FAILED
                     run.ended_at = now
                     run.error_code = "lease_expired"
                     run.error_detail = "Lease expired during execution, reclaimed by recovery"

@@ -7,8 +7,8 @@ import pytest
 import respx
 from app.database.models import Job, LibraryInstance, MediaMatch, SourceItem
 from app.database.session import get_engine, get_session_factory
-from app.domain.models import StageRunStatus
 from app.jobs.runner import JobRunner
+from app.jobs.stages.base import Stage
 
 from tests.unit.test_waiting_fetch import _job
 
@@ -81,7 +81,7 @@ async def test_job_import_links_every_accepted_file_to_source_torrent(
 
     result = await JobRunner(settings, job_id, "import", "tok").execute()
 
-    assert result and result.status == StageRunStatus.SUCCEEDED, result
+    assert result and result.status == Stage.Status.SUCCEEDED, result
     assert held == [0]  # imports have no limit: a waiting one must not hold a connection
     # Keep inspection on the published folder: downloadId would override it in Sonarr.
     assert set(inspect.calls[0].request.url.params) == {"folder"}

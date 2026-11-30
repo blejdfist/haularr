@@ -6,7 +6,7 @@ from pathlib import Path
 
 from app.database.repositories import LibraryRepository
 from app.database.session import get_session_factory
-from app.domain.models import ImportInspection, StageRunStatus
+from app.domain.models import ImportInspection
 from app.jobs.stages.base import Stage, StageResult
 from app.jobs.stages.helpers import expected_match, library_adapter, library_ready_path
 
@@ -15,7 +15,7 @@ class InspectImportStage(Stage):
     async def run(self) -> StageResult:
         library_id = self.job.config_snapshot_json.get("library_instance_id")
         if not library_id:
-            return StageResult(StageRunStatus.SKIPPED)
+            return StageResult(Stage.Status.SKIPPED)
         async with get_session_factory(self.settings)() as session:
             library = await LibraryRepository(session).get(library_id)
             if not library:
@@ -34,7 +34,7 @@ class InspectImportStage(Stage):
         if inspection.all_rejected:
             return self.all_rejected(inspection, ready_path)
         await self.report_candidates(inspection)
-        return StageResult(StageRunStatus.SUCCEEDED)
+        return StageResult(Stage.Status.SUCCEEDED)
 
     async def report_counts(self, inspection: ImportInspection) -> None:
         await self.report(
@@ -63,23 +63,23 @@ class InspectImportStage(Stage):
 
     def library_not_found(self) -> StageResult:
         return StageResult(
-            StageRunStatus.FAILED, "library_not_found", "Library instance not found", False
+            Stage.Status.FAILED, "library_not_found", "Library instance not found", False
         )
 
     def no_match(self) -> StageResult:
         return StageResult(
-            StageRunStatus.NEEDS_ATTENTION,
+            Stage.Status.NEEDS_ATTENTION,
             "no_match",
             "No media match found for source item",
             False,
         )
 
     def inspect_failed(self, error: Exception) -> StageResult:
-        return StageResult(StageRunStatus.FAILED, "inspect_failed", str(error), True)
+        return StageResult(Stage.Status.FAILED, "inspect_failed", str(error), True)
 
     def all_rejected(self, inspection: ImportInspection, ready_path: str) -> StageResult:
         return StageResult(
-            StageRunStatus.NEEDS_ATTENTION,
+            Stage.Status.NEEDS_ATTENTION,
             "all_rejected",
             self.rejection_summary(inspection, ready_path),
             False,

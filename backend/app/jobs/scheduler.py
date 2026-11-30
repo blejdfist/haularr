@@ -14,8 +14,9 @@ from datetime import UTC, datetime, timedelta
 
 from app.database.repositories import JobRepository
 from app.database.session import get_session_factory
-from app.domain.models import JobStage, JobStatus, StageRunStatus
+from app.domain.models import JobStage, JobStatus
 from app.jobs.pipeline import WORKERS, next_stage
+from app.jobs.stages.base import Stage
 from app.settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -120,15 +121,15 @@ class JobScheduler:
             logger.info("Job %s stage %s completed: %s", runner.label, stage, result.status)
 
             # Transition to next stage
-            if result.status == StageRunStatus.SUCCEEDED:
+            if result.status == Stage.Status.SUCCEEDED:
                 await self._transition_success(job_id, stage)
-            elif result.status == StageRunStatus.SKIPPED:
+            elif result.status == Stage.Status.SKIPPED:
                 await self._transition_skipped(job_id, stage)
-            elif result.status == StageRunStatus.FAILED:
+            elif result.status == Stage.Status.FAILED:
                 await self._transition_failed(
                     job_id, stage, result.error_code, result.error_detail, result.retryable
                 )
-            elif result.status == StageRunStatus.NEEDS_ATTENTION:
+            elif result.status == Stage.Status.NEEDS_ATTENTION:
                 await self._transition_needs_attention(
                     job_id, stage, result.error_code, result.error_detail
                 )

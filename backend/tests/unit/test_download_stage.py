@@ -10,7 +10,8 @@ from pathlib import Path
 import pytest
 from app.database.models import Job, JobFile, TransferEndpoint, TransferInstance
 from app.database.session import get_session_factory
-from app.domain.models import RemoteFileDTO, RemoteManifest, StageRunStatus, TransferResult
+from app.domain.models import RemoteFileDTO, RemoteManifest, TransferResult
+from app.jobs.stages.base import Stage
 from app.task_runner import pools, runner
 from sqlalchemy import select
 
@@ -112,10 +113,10 @@ async def test_rerun_skips_finished_file_and_keeps_one_row(stage, settings):
     setup, run, calls, final, _ = stage
     job_id = await setup()
 
-    assert (await run()).status == StageRunStatus.SUCCEEDED
+    assert (await run()).status == Stage.Status.SUCCEEDED
     assert final.read_bytes() == DATA and calls == ["a.mkv"]
 
-    assert (await run()).status == StageRunStatus.SUCCEEDED  # e.g. a retry after a later crash
+    assert (await run()).status == Stage.Status.SUCCEEDED  # e.g. a retry after a later crash
     assert calls == ["a.mkv"]  # not fetched again
     assert len(await _files(settings, job_id)) == 1
 
@@ -127,7 +128,7 @@ async def test_stale_final_file_is_replaced(stage, settings):
     final.parent.mkdir(parents=True)
     final.write_bytes(b"short")  # wrong size: must be re-fetched and overwrite it
 
-    assert (await run()).status == StageRunStatus.SUCCEEDED
+    assert (await run()).status == Stage.Status.SUCCEEDED
     assert calls == ["a.mkv"]
     assert final.read_bytes() == DATA
 
@@ -135,7 +136,7 @@ async def test_stale_final_file_is_replaced(stage, settings):
 async def _pipeline(run):
     for st in ("transfer", "verify", "extract", "move"):
         r = await run(st)
-        assert r.status in (StageRunStatus.SUCCEEDED, StageRunStatus.SKIPPED), (st, r)
+        assert r.status in (Stage.Status.SUCCEEDED, Stage.Status.SKIPPED), (st, r)
 
 
 @pytest.mark.asyncio
@@ -229,7 +230,7 @@ async def test_every_expected_file_is_listed_with_its_own_status(stage, settings
         return TransferResult(success=False, bytes_transferred=5, endpoint_name="h", error="boom")
 
     monkeypatch.setattr(FTPSAdapter, "transfer_file", transfer)
-    assert (await run()).status == StageRunStatus.FAILED
+    assert (await run()).status == Stage.Status.FAILED
 
     # Yielded progress reaches the job (finished files plus this one) and the file row.
     async with get_session_factory(settings)() as session:
@@ -250,7 +251,7 @@ async def test_transfer_waits_when_files_not_visible(stage, hidden, settings):
     await setup()
 
     result = await run()
-    assert result.status == StageRunStatus.FAILED
+    assert result.status == Stage.Status.FAILED
     assert result.error_code == "waiting_for_source"
     assert result.error_detail == "1 of 2 files not yet visible on transfer endpoint"
     assert result.retryable is True
@@ -265,7 +266,7 @@ async def test_transfer_waits_when_inspect_raises(stage, hidden):
 
     result = await run()
     assert (result.status, result.error_code, result.retryable) == (
-        StageRunStatus.FAILED,
+        Stage.Status.FAILED,
         "waiting_for_source",
         True,
     )

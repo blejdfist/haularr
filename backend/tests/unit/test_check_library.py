@@ -9,7 +9,7 @@ import pytest
 import respx
 from app.database.models import Job, LibraryInstance, SourceLabelRule
 from app.database.session import get_engine, get_session_factory
-from app.domain.models import StageRunStatus
+from app.jobs.stages.base import Stage
 
 from tests.unit.test_waiting_fetch import _get, _job
 
@@ -51,7 +51,7 @@ async def test_check_library_missing_continues(app, settings, verdict):
 
     job_id = await _gated_job(settings)
     result = await JobRunner(settings, job_id, "check_library", "tok").execute()
-    assert result and result.status == StageRunStatus.SUCCEEDED
+    assert result and result.status == Stage.Status.SUCCEEDED
 
 
 async def test_check_library_not_registered_parks(app, settings, verdict):

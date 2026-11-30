@@ -17,7 +17,7 @@ from app.database.models import (
     SourceLabelRule,
 )
 from app.database.session import get_session_factory
-from app.domain.models import EligibilityStatus, StageRunStatus
+from app.domain.models import EligibilityStatus
 from app.jobs.stages.base import Stage, StageResult
 from app.security import get_or_create_master_key
 from app.services import classification
@@ -44,7 +44,7 @@ class CheckLibraryStage(Stage):
     async def run(self) -> StageResult:
         if self.job.config_snapshot_json.get("skip_library"):
             await self.report({"eligibility": "skipped_by_user"})
-            return StageResult(StageRunStatus.SUCCEEDED)
+            return StageResult(Stage.Status.SUCCEEDED)
         check = await self.ask_library()
         if not check:
             return self.item_not_found()
@@ -128,22 +128,22 @@ class CheckLibraryStage(Stage):
 
     def item_not_found(self) -> StageResult:
         return StageResult(
-            StageRunStatus.FAILED, "item_not_found", "Source item or tag rule not found", False
+            Stage.Status.FAILED, "item_not_found", "Source item or tag rule not found", False
         )
 
     def verdict(self, check: LibraryCheck) -> StageResult:
         if check.eligibility == EligibilityStatus.WAITING_LIBRARY:
             return StageResult(
-                StageRunStatus.FAILED, "library_unreachable", "Library unreachable", True
+                Stage.Status.FAILED, "library_unreachable", "Library unreachable", True
             )
         parked = _LIBRARY_VERDICTS.get(check.eligibility)
         if parked:
-            return StageResult(StageRunStatus.NEEDS_ATTENTION, *parked, False)
+            return StageResult(Stage.Status.NEEDS_ATTENTION, *parked, False)
         if not check.automatic and not self.job.config_snapshot_json.get("approved"):
             return StageResult(
-                StageRunStatus.NEEDS_ATTENTION,
+                Stage.Status.NEEDS_ATTENTION,
                 "awaiting_approval",
                 "Waiting for you to start it",
                 False,
             )
-        return StageResult(StageRunStatus.SUCCEEDED)
+        return StageResult(Stage.Status.SUCCEEDED)

@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.routes_logs import _UUID, _names
 from app.database.models import Job, JobFile, StageRun
 from app.database.session import get_session_factory
+from app.jobs.stages.base import Stage
 from app.logging_buffer import get_log_handler
 
 router = APIRouter(tags=["events"])
@@ -87,7 +88,7 @@ async def job_changes(
             await session.execute(
                 select(StageRun.job_id, StageRun.progress_json).where(
                     StageRun.job_id.in_(running),
-                    StageRun.status == "running",
+                    StageRun.status == Stage.Status.RUNNING,
                 )
             )
         ).all()

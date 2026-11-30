@@ -11,6 +11,7 @@ from sqlalchemy import select
 from app.database.models import LibraryInstance, SourceItem
 from app.database.repositories import JobRepository
 from app.database.session import SessionDep
+from app.jobs.stages.base import Stage
 
 router = APIRouter(tags=["jobs"])
 
@@ -198,8 +199,12 @@ async def restart_job(job_id: str, session: SessionDep):
     # Runs left open (e.g. the seedbox download) belong to the old pass.
     await session.execute(
         update(StageRun)
-        .where(StageRun.job_id == job_id, StageRun.status == "running")
-        .values(status="failed", error_code="restarted", error_detail="Job restarted by user")
+        .where(StageRun.job_id == job_id, StageRun.status == Stage.Status.RUNNING)
+        .values(
+            status=Stage.Status.FAILED,
+            error_code="restarted",
+            error_detail="Job restarted by user",
+        )
     )
     if stage == JobStage.SOURCE_DOWNLOAD:
         await start_download_run(session, job_id)

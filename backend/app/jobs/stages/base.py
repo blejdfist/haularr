@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any, ClassVar
 
 from sqlalchemy import update
 
 from app.database.models import StageRun
 from app.database.session import get_session_factory
-from app.domain.models import StageRunStatus
 from app.settings import Settings
 from app.task_runner import unlimited
 from app.tasks.runner import Pool
@@ -19,7 +19,7 @@ from app.tasks.runner import Pool
 class StageResult:
     """Result of running a single stage."""
 
-    status: StageRunStatus
+    status: Stage.Status
     error_code: str = ""
     error_detail: str = ""
     retryable: bool = True
@@ -28,6 +28,16 @@ class StageResult:
 
 class Stage:
     """One pipeline stage of one job: subclass it and write run() as a list of steps."""
+
+    class Status(StrEnum):
+        """Where one run of a stage stands."""
+
+        RUNNING = "running"
+        SUCCEEDED = "succeeded"
+        SKIPPED = "skipped"
+        FAILED = "failed"
+        NEEDS_ATTENTION = "needs_attention"
+        CANCELLED = "cancelled"
 
     pool: ClassVar[Pool] = unlimited  # run() holds a slot of this pool
 

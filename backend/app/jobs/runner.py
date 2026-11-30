@@ -16,7 +16,7 @@ from sqlalchemy import update
 from app.database.models import Job, StageRun
 from app.database.repositories import JobRepository
 from app.database.session import get_session_factory
-from app.domain.models import JobStage, JobStatus, StageRunStatus
+from app.domain.models import JobStage, JobStatus
 from app.jobs.pipeline import WORKERS
 from app.jobs.stages.base import Stage, StageResult
 from app.logging_buffer import job_name
@@ -83,7 +83,7 @@ class JobRunner:
                 job_id=self.job_id,
                 stage=self.stage,
                 attempt=job.attempts + 1,
-                status=StageRunStatus.RUNNING,
+                status=Stage.Status.RUNNING,
                 started_at=_utcnow(),
             )
             await session.commit()
@@ -95,12 +95,12 @@ class JobRunner:
             )
             return result
         except asyncio.CancelledError:
-            await self._close_run(stage_run.id, "cancelled", "cancelled", "Stage cancelled")
+            await self._close_run(
+                stage_run.id, Stage.Status.CANCELLED, "cancelled", "Stage cancelled"
+            )
             raise
         except Exception as exc:
-            await self._close_run(
-                stage_run.id, StageRunStatus.FAILED, "unexpected_error", repr(exc)
-            )
+            await self._close_run(stage_run.id, Stage.Status.FAILED, "unexpected_error", repr(exc))
             raise
 
     async def _heartbeat_loop(self) -> None:

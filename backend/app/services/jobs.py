@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.models import Job, SourceItem, SourceLabelRule, StageRun
 from app.database.repositories import JobRepository, SourceRepository
 from app.domain.models import JobStage, JobStatus, RemoteFileDTO, SourceStatus
+from app.jobs.stages.base import Stage
 from app.logging_buffer import named
 from app.settings import Settings
 
@@ -52,7 +53,7 @@ async def start_download_run(session: AsyncSession, job_id: str) -> None:
             job_id=job_id,
             stage=JobStage.SOURCE_DOWNLOAD,
             attempt=1,
-            status="running",
+            status=Stage.Status.RUNNING,
             started_at=_utcnow(),
             progress_json={},
         )
@@ -140,7 +141,7 @@ async def update_download(
     run.progress_json = progress
 
     if item_complete(item):
-        run.status = "succeeded"
+        run.status = Stage.Status.SUCCEEDED
         run.ended_at = _utcnow()
         job.stage = JobStage.CHECK_LIBRARY
         job.status = JobStatus.QUEUED
