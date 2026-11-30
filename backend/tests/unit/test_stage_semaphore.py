@@ -57,14 +57,23 @@ async def test_waiters_share_only_available_capacity_after_resize(settings):
     assert slots.current_value == 0
 
 
-async def test_background_limit_applies_and_patches(auth_client, settings, app):
+async def test_patched_limits_apply_to_pools(auth_client, settings, app):
     app.state.scheduler = JobScheduler(settings)
-    response = await auth_client.patch(
-        "/api/v1/settings", json={"max_concurrent_background_tasks": 1}
-    )
-    assert response.status_code == 200
-    assert pools.background.limit == 1
-    pools.background.set_limit(2)  # the pool is shared with other tests
+    original = [pool.limit for pool in pools]
+    try:
+        response = await auth_client.patch(
+            "/api/v1/settings",
+            json={
+                "max_concurrent_background_tasks": 4,
+                "max_concurrent_download_jobs": 5,
+                "max_concurrent_simple_tasks": 6,
+            },
+        )
+        assert response.status_code == 200
+        assert [pool.limit for pool in pools] == [4, 5, 6]
+    finally:  # the pools are shared with other tests
+        for pool, limit in zip(pools, original, strict=True):
+            pool.set_limit(limit)
 
 
 async def test_limit_below_one_is_rejected(auth_client):

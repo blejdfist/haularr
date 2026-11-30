@@ -36,7 +36,7 @@ def test_tail_is_last_20_lines():
 
 async def test_cancel_kills_silent_process():
     script = "import time; print('up', flush=True); time.sleep(60)"
-    handle = runner.run(pools.quick, run_command, py(script), str)
+    handle = runner.run(pools.simple, run_command, py(script), str)
 
     async def cancel(_):
         handle.cancel()

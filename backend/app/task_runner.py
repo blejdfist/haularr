@@ -11,12 +11,12 @@ class Pools(NamedTuple):
     # File downloads
     download: Pool
     # Short, light tasks
-    quick: Pool
+    simple: Pool
 
 
 runner = TaskRunner()
 pools = Pools(
     background=runner.pool("background", limit=2),
     download=runner.pool("download", limit=3),
-    quick=runner.pool("quick", limit=8),
+    simple=runner.pool("simple", limit=8),
 )

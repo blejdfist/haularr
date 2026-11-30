@@ -11,6 +11,7 @@ router = APIRouter(tags=["system"])
 class SettingsResponse(BaseModel):
     max_concurrent_download_jobs: int
     max_concurrent_background_tasks: int
+    max_concurrent_simple_tasks: int
     max_concurrent_import_jobs: int
     completed_history_days: int
     discovery_interval_seconds: int
@@ -21,6 +22,7 @@ class SettingsResponse(BaseModel):
 class SettingsPatch(BaseModel):
     max_concurrent_download_jobs: int | None = Field(None, ge=1)
     max_concurrent_background_tasks: int | None = Field(None, ge=1)
+    max_concurrent_simple_tasks: int | None = Field(None, ge=1)
     max_concurrent_import_jobs: int | None = Field(None, ge=1)
     completed_history_days: int | None = None
     discovery_interval_seconds: int | None = None
@@ -35,6 +37,7 @@ async def get_settings_api(request: Request) -> SettingsResponse:
     return SettingsResponse(
         max_concurrent_download_jobs=settings.max_concurrent_download_jobs,
         max_concurrent_background_tasks=settings.max_concurrent_background_tasks,
+        max_concurrent_simple_tasks=settings.max_concurrent_simple_tasks,
         max_concurrent_import_jobs=settings.max_concurrent_import_jobs,
         completed_history_days=settings.completed_history_days,
         discovery_interval_seconds=settings.discovery_interval_seconds,
@@ -70,6 +73,7 @@ async def patch_settings_api(body: SettingsPatch, request: Request) -> SettingsR
         for k in [
             "max_concurrent_download_jobs",
             "max_concurrent_background_tasks",
+            "max_concurrent_simple_tasks",
             "max_concurrent_import_jobs",
         ]
     ):

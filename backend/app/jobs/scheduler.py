@@ -112,6 +112,7 @@ class JobScheduler:
     def _apply_task_limits(self) -> None:
         pools.background.set_limit(self.settings.max_concurrent_background_tasks)
         pools.download.set_limit(self.settings.max_concurrent_download_jobs)
+        pools.simple.set_limit(self.settings.max_concurrent_simple_tasks)
 
     @property
     def active_download_count(self) -> int:

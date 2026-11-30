@@ -152,7 +152,7 @@ def find_sfv_files(local_dir: Path) -> list[Path]:
     return list(local_dir.rglob("*.sfv"))
 
 
-@runner.task(pool=pools.quick)
+@runner.task(pool=pools.simple)
 def load_sfv(item: Path) -> list[SFVEntry]:
     """Entries of every .sfv in the item; [] when the item is a single file."""
     if item.is_file():

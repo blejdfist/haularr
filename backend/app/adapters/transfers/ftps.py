@@ -91,7 +91,7 @@ class FTPSAdapter:
                 ftp.quit()  # a server dropping on QUIT does not fail the operation
             ftp.close()  # quit() leaves the socket open when it raises
 
-    @runner.task(pool=pools.quick)
+    @runner.task(pool=pools.simple)
     def test_connection(self) -> dict:
         try:
             with self._session() as ftp:
@@ -122,7 +122,7 @@ class FTPSAdapter:
         # Fallback: join base and relpath
         return f"{remote_base.rstrip('/')}/{relpath}".replace("//", "/")
 
-    @runner.task(pool=pools.quick)
+    @runner.task(pool=pools.simple)
     def inspect(
         self,
         source_item: SourceItemDTO,

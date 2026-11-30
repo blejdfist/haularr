@@ -80,12 +80,12 @@ def detect_archives(local_dir: Path) -> list[Path]:
     return archives
 
 
-@runner.task(pool=pools.quick)
+@runner.task(pool=pools.simple)
 def find_archives(local_dir: Path) -> list[Path]:
     return detect_archives(local_dir)
 
 
-@runner.task(pool=pools.quick)
+@runner.task(pool=pools.simple)
 def snapshot_files(local_dir: Path) -> dict[Path, int]:
     """Every file under ``local_dir`` with its size."""
     return {f: f.stat().st_size for f in local_dir.rglob("*") if f.is_file()}
