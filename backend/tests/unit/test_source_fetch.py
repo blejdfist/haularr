@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+import asyncssh
 import pytest
 from app.database.models import TransferEndpoint, TransferInstance
 from app.database.session import get_session_factory
@@ -217,3 +218,58 @@ async def test_fetch_test_without_any_password_is_rejected(auth_client):
     no_pw = {k: v for k, v in FETCH.items() if k != "password"}
     r = await auth_client.post("/api/v1/sources/fetch-test", json=no_pw)
     assert r.status_code == 422
+
+
+SFTP = {
+    "type": "sftp",
+    "host": "sftp.example",
+    "username": "u",
+    "password": "pw",
+    "host_fingerprint": "SHA256:abc",
+}
+
+
+def _pem(passphrase="s3"):
+    key = asyncssh.generate_private_key("ssh-ed25519")
+    return key.export_private_key("openssh", passphrase=passphrase).decode()
+
+
+async def _patched(auth_client, first, second):
+    sid = (await auth_client.post("/api/v1/sources", json=_src(fetch=first))).json()["id"]
+    return await auth_client.patch(f"/api/v1/sources/{sid}", json={"fetch": second})
+
+
+@pytest.mark.asyncio
+async def test_sftp_fetch_saved_with_default_port(auth_client):
+    f = (await auth_client.post("/api/v1/sources", json=_src(fetch=SFTP))).json()["fetch"]
+    assert (f["type"], f["auth"], f["port"]) == ("sftp", "password", 22)
+    assert f["host_fingerprint"] == "SHA256:abc"
+
+
+@pytest.mark.asyncio
+async def test_switching_method_requires_the_password_again(auth_client):
+    r = await _patched(auth_client, FETCH, {**SFTP, "password": ""})
+    assert r.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_new_host_drops_saved_fingerprint(auth_client):
+    r = await _patched(auth_client, SFTP, {**SFTP, "password": "", "host": "new.example"})
+    assert r.json()["fetch"]["host_fingerprint"] == ""
+
+
+@pytest.mark.asyncio
+async def test_key_login_saves_key_and_hides_it(auth_client):
+    body = {**SFTP, "auth": "key", "password": "", "private_key": _pem(), "passphrase": "s3"}
+    r = await _patched(auth_client, body, {**body, "private_key": "", "passphrase": ""})
+    assert r.status_code == 200, r.text
+    assert r.json()["fetch"]["has_key"] is True
+    assert "PRIVATE KEY" not in r.text and "s3" not in json.dumps(r.json()["fetch"])
+
+
+@pytest.mark.asyncio
+async def test_wrong_passphrase_is_rejected(auth_client):
+    body = {**SFTP, "auth": "key", "private_key": _pem(), "passphrase": "no"}
+    r = await auth_client.post("/api/v1/sources", json=_src(fetch=body))
+    assert r.status_code == 422
+    assert "private key" in r.json()["detail"]

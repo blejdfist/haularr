@@ -6,9 +6,10 @@ import asyncio
 from types import SimpleNamespace
 
 import asyncssh
+import pytest
 import pytest_asyncio
 from app.adapters.transfers import create_transfer_adapter
-from app.adapters.transfers.sftp import SFTPAdapter
+from app.adapters.transfers.sftp import HostKeyChanged, SFTPAdapter
 from app.domain.models import RemoteFileDTO
 
 DATA = bytes(range(256)) * 100
@@ -79,6 +80,12 @@ async def test_changed_fingerprint_fails_before_login(server):
     assert r["host_fingerprint"] == server.fingerprint
     assert server.fingerprint in r["error"]
     assert server.passwords == []
+
+
+async def test_changed_fingerprint_raises_its_own_error(server):
+    adapter = server.adapter(host_fingerprint="SHA256:old")
+    with pytest.raises(HostKeyChanged, match="Test connection"):
+        await run(adapter.inspect, SimpleNamespace(remote_base_path="/dl"), [FILE])
 
 
 async def test_key_login(server):

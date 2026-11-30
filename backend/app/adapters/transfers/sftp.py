@@ -55,6 +55,10 @@ def load_private_key(private_key: str, passphrase: str = "") -> asyncssh.SSHKey:
         raise ValueError(f"Could not read the private key: {exc}") from exc
 
 
+class HostKeyChanged(ConnectionError):
+    """The server presented another key than the saved one; the user has to accept it."""
+
+
 class SFTPAdapter:
     """SFTP transfer adapter using asyncssh."""
 
@@ -115,9 +119,10 @@ class SFTPAdapter:
         except asyncssh.HostKeyNotVerifiable as exc:
             if not saved or self.host_fingerprint == saved:
                 raise
-            raise ConnectionError(
+            raise HostKeyChanged(
                 f"Server fingerprint changed to {self.host_fingerprint} (saved: {saved}). "
-                "If this is expected, accept it in the source's Fetch tab."
+                "If this is expected, use Test connection in the source's Fetch tab, "
+                "accept the new fingerprint and save."
             ) from exc
 
     @contextlib.contextmanager

@@ -267,3 +267,59 @@ async def test_transfer_waits_when_inspect_raises(stage, hidden):
     assert (result.status, result.reason) == (Stage.Status.FAILED, Reason.SOURCE_NOT_READY)
     assert "550 no such directory" in result.detail
     assert calls == []
+
+
+async def _run_sftp(stage, settings, monkeypatch, inspect):
+    """Run the stage on an SFTP fetch with this inspect; return the result and saved config."""
+    from app.adapters.transfers.ftps import FTPSAdapter
+    from app.adapters.transfers.sftp import SFTPAdapter
+
+    setup, run, *_ = stage
+    await setup()
+    monkeypatch.setattr(SFTPAdapter, "inspect", inspect)
+    monkeypatch.setattr(SFTPAdapter, "transfer_file", FTPSAdapter.transfer_file)  # the fake
+    async with get_session_factory(settings)() as session:
+        (await session.execute(select(TransferInstance))).scalars().one().adapter_type = "sftp"
+        await session.commit()
+    result = await run()
+    async with get_session_factory(settings)() as session:
+        transfer = (await session.execute(select(TransferInstance))).scalars().one()
+    return result, transfer.config_json
+
+
+@pytest.mark.asyncio
+async def test_first_connection_saves_host_fingerprint(stage, settings, monkeypatch):
+    async def inspect(self, source_item, manifest, **kw):
+        self.host_fingerprint = "SHA256:new"
+        return RemoteManifest(endpoint_name="h", files=manifest, checked_at=datetime.now(UTC))
+
+    result, config = await _run_sftp(stage, settings, monkeypatch, inspect)
+    assert result.status == Stage.Status.SUCCEEDED
+    assert config["host_fingerprint"] == "SHA256:new"
+
+
+@pytest.mark.asyncio
+async def test_fingerprint_is_not_saved_when_the_port_changed_meanwhile(
+    stage, settings, monkeypatch
+):
+    async def inspect(self, source_item, manifest, **kw):
+        self.host_fingerprint = "SHA256:new"
+        async with get_session_factory(settings)() as session:  # the user saves a new port
+            (await session.execute(select(TransferEndpoint))).scalars().one().port = 2222
+            await session.commit()
+        return RemoteManifest(endpoint_name="h", files=manifest, checked_at=datetime.now(UTC))
+
+    _, config = await _run_sftp(stage, settings, monkeypatch, inspect)
+    assert "host_fingerprint" not in config
+
+
+@pytest.mark.asyncio
+async def test_changed_fingerprint_blocks_the_job(stage, settings, monkeypatch):
+    from app.adapters.transfers.sftp import HostKeyChanged
+
+    async def inspect(self, *args, **kw):
+        raise HostKeyChanged("Server fingerprint changed")
+
+    result, _ = await _run_sftp(stage, settings, monkeypatch, inspect)
+    assert (result.status, result.reason) == (Stage.Status.BLOCKED, Reason.NOT_CONFIGURED)
+    assert result.detail == "Server fingerprint changed"

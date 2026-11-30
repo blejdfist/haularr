@@ -5,16 +5,23 @@ from __future__ import annotations
 import json
 import logging
 from datetime import UTC
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.adapters.transfers import create_transfer_adapter
 from app.database.models import TransferInstance
 from app.database.repositories import LabelRuleRepository, SourceRepository
 from app.database.session import SessionDep
-from app.services.source_fetch import fetch_to_dict, resolve_password, upsert_source_fetch
+from app.services.source_fetch import (
+    effective_fingerprint,
+    fetch_to_dict,
+    resolve_secrets,
+    saved_fetch,
+    upsert_source_fetch,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -31,12 +38,26 @@ class PathMapping(BaseModel):
 
 
 class FetchConfig(BaseModel):
+    type: Literal["ftps", "sftp"] = "ftps"
     host: str
-    port: int = 21
+    port: int = 0  # 0 => the default: 21 for ftps, 22 for sftp
+    auth: Literal["password", "key"] = "password"  # key: sftp only
     username: str
-    password: str = ""  # empty => keep the saved password (required if none saved)
-    tls_verify: bool = True
+    # Empty secrets keep the saved ones (required if none saved for this type and auth)
+    password: str = ""
+    private_key: str = ""
+    passphrase: str = ""
+    host_fingerprint: str | None = None  # sftp; None keeps the saved one, "" forgets it
+    tls_verify: bool = True  # ftps
     path_mappings: list[PathMapping] = []
+
+    @model_validator(mode="after")
+    def check_type(self):
+        if self.auth == "key" and self.type != "sftp":
+            raise ValueError("Private key login needs SFTP")
+        if not self.port:
+            self.port = 22 if self.type == "sftp" else 21
+        return self
 
 
 class FetchTest(FetchConfig):
@@ -122,7 +143,7 @@ async def create_source(
     request: Request,
     session: SessionDep,
 ):
-    """Create a source. `credential` is encrypted at rest; `fetch` sets up its FTP transfer."""
+    """Create a source. `credential` is encrypted at rest; `fetch` sets up its transfer."""
     master_key = request.app.state.master_key
     encrypted_cred = _encrypt_credential(body.credential, master_key) if body.credential else ""
 
@@ -241,20 +262,22 @@ async def test_fetch_config(
     request: Request,
     session: SessionDep,
 ):
-    """Test an unsaved FTP fetch config. A blank password with `source_id` uses that source's saved one."""
+    """Test an unsaved fetch config. Blank secrets with `source_id` use that source's saved ones."""
     source = await SourceRepository(session).get(body.source_id) if body.source_id else None
     transfer_id = source.default_transfer_id if source else None
-    password = await resolve_password(session, transfer_id, body, request.app.state.master_key)
+    secrets = await resolve_secrets(session, transfer_id, body, request.app.state.master_key)
+    transfer, endpoint = await saved_fetch(session, transfer_id)
 
-    from app.adapters.transfers.ftps import FTPSAdapter
-
-    adapter = FTPSAdapter(
-        transfer_id=transfer_id or "__test__",
-        host=body.host,
-        port=body.port,
-        username=body.username,
-        password=password,
-        tls_verify=body.tls_verify,
+    adapter = create_transfer_adapter(
+        transfer_id or "__test__",
+        body.type,
+        {
+            **secrets,
+            "host": body.host,
+            "port": body.port,
+            "tls_verify": body.tls_verify,
+            "host_fingerprint": effective_fingerprint(transfer, endpoint, body),
+        },
     )
     return await adapter.test_connection()
 

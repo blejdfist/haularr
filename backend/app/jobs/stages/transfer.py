@@ -12,6 +12,7 @@ from typing import Any
 from sqlalchemy import select, update
 
 from app.adapters import sources, transfers
+from app.adapters.transfers.sftp import HostKeyChanged
 from app.database.models import (
     JobFile,
     SourceInstance,
@@ -70,8 +71,13 @@ class TransferStage(Stage):
             return failure
         # Seedbox done doesn't mean the files are reachable yet (e.g. a mover still
         # copying them); wait and retry rather than failing transfers one by one.
-        if self.transfer.endpoints and (waiting := await self.files_not_visible()):
-            return StageResult(Stage.Status.FAILED, Reason.SOURCE_NOT_READY, waiting)
+        if self.transfer.endpoints:
+            try:
+                waiting = await self.files_not_visible()
+            except HostKeyChanged as exc:  # retrying won't help; saving the fetch requeues
+                return StageResult(Stage.Status.BLOCKED, Reason.NOT_CONFIGURED, str(exc))
+            if waiting:
+                return StageResult(Stage.Status.FAILED, Reason.SOURCE_NOT_READY, waiting)
         await self.list_files()
         for file in self.manifest:
             if failure := await self.download(file):
@@ -171,6 +177,27 @@ class TransferStage(Stage):
             self.transfer_config(self.transfer, self.transfer.endpoints[0]),
         )
 
+    async def save_fingerprint(self, adapter: Any) -> None:
+        """Keep the server identity an SFTP transfer saw on its first connection."""
+        seen = adapter.host_fingerprint
+        if not seen:
+            return
+        async with get_session_factory(self.settings)() as session:
+            transfer = await TransferRepository(session).get(self.transfer.id)
+            # Not if the host or port changed under us: the fingerprint is the old one's
+            used = self.transfer.endpoints[0]
+            if (
+                transfer
+                and transfer.endpoints
+                and (transfer.endpoints[0].host, transfer.endpoints[0].port)
+                == (used.host, used.port)
+                and not transfer.config_json.get("host_fingerprint")
+            ):
+                # JSON column: assign a new dict so the change is detected
+                transfer.config_json = {**transfer.config_json, "host_fingerprint": seen}
+                await session.commit()
+        self.transfer.config_json = {**self.transfer.config_json, "host_fingerprint": seen}
+
     async def files_not_visible(self) -> str | None:
         """Why the manifest's files can't all be seen on the endpoint yet, or None when they can."""
         source_item = SourceItemDTO(
@@ -187,8 +214,11 @@ class TransferStage(Stage):
                 self.manifest,
                 path_mappings=self.transfer.endpoints[0].path_mappings_json,
             )
+        except HostKeyChanged:
+            raise
         except Exception as exc:
             return f"Files not yet visible on transfer endpoint: {exc}"
+        await self.save_fingerprint(adapter)
         missing = len(self.manifest) - len(remote.files)
         if missing > 0:
             return f"{missing} of {len(self.manifest)} files not yet visible on transfer endpoint"
@@ -264,18 +294,15 @@ class TransferStage(Stage):
             received = progress[0]
             await self.set_download_bytes(self.bytes_done + received, file_id, received)
 
+        adapter = self.transfer_adapter()
         try:
-            result = (
-                await self.transfer_adapter()
-                .transfer_file(
-                    remote_file=file,
-                    remote_base_path=self.item.remote_path,
-                    destination_part_path=part_path,
-                    resume_offset=resume_offset,
-                    path_mappings=self.transfer.endpoints[0].path_mappings_json,
-                )
-                .watch(on_progress, every=2)
-            )
+            result = await adapter.transfer_file(
+                remote_file=file,
+                remote_base_path=self.item.remote_path,
+                destination_part_path=part_path,
+                resume_offset=resume_offset,
+                path_mappings=self.transfer.endpoints[0].path_mappings_json,
+            ).watch(on_progress, every=2)
         except Exception:
             await self.set_file(file_id, transfer_status=TransferStatus.FAILED)
             raise
