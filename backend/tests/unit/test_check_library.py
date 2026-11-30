@@ -57,32 +57,34 @@ async def test_check_library_missing_continues(app, settings, verdict):
 async def test_check_library_not_registered_parks(app, settings, verdict):
     verdict[0] = "not_registered"
     job = await _run(settings, await _gated_job(settings))
-    assert (job.status, job.stage) == ("waiting_library", "check_library")
+    assert (job.status, job.stage) == ("blocked", "check_library")
+    assert job.reason == "not_in_library"
     assert job.ended_at is None
 
 
 async def test_check_library_already_available_skips(app, settings, verdict):
     verdict[0] = "already_available"
     job = await _run(settings, await _gated_job(settings))
-    assert (job.status, job.error_code) == ("skipped", "already_in_library")
+    assert (job.status, job.reason) == ("skipped", "already_in_library")
     assert job.ended_at is not None
 
 
 async def test_check_library_needs_review_needs_attention(app, settings, verdict):
     verdict[0] = "needs_review"
     job = await _run(settings, await _gated_job(settings))
-    assert (job.status, job.error_code) == ("needs_attention", "rejected")
+    assert (job.status, job.reason) == ("needs_attention", "rejected")
 
 
 async def test_check_library_unreachable_retries(app, settings, verdict):
     verdict[0] = "waiting_library"
     job = await _run(settings, await _gated_job(settings))
-    assert (job.status, job.error_code) == ("retry_wait", "unreachable")
+    assert (job.status, job.reason) == ("blocked", "unreachable")
+    assert job.next_run_at is not None
 
 
 async def test_check_library_manual_rule_waits_for_approval(app, settings, verdict):
     job = await _run(settings, await _gated_job(settings, automatic=False))
-    assert (job.status, job.error_code) == ("waiting_approval", "approval")
+    assert (job.status, job.reason) == ("blocked", "approval")
 
 
 async def test_check_library_approved_job_continues(app, settings, verdict):
@@ -91,17 +93,18 @@ async def test_check_library_approved_job_continues(app, settings, verdict):
 
 
 async def test_approve_requeues_waiting_job(auth_client, settings):
-    _, job_id = await _job(settings, "waiting_approval", error_code="approval")
+    _, job_id = await _job(settings, "blocked", reason="approval")
     r = await auth_client.post(f"/api/v1/jobs/{job_id}/approve")
     assert r.status_code == 200, r.text
     job = await _get(settings, job_id)
     assert job.status == "queued"
-    assert job.error_code is None
+    assert job.reason is None
     assert job.config_snapshot_json["approved"] is True
 
 
-async def test_approve_rejects_other_status(auth_client, settings):
-    _, job_id = await _job(settings, "running")
+@pytest.mark.parametrize("status,reason", [("running", None), ("blocked", "not_in_library")])
+async def test_approve_rejects_other_status(auth_client, settings, status, reason):
+    _, job_id = await _job(settings, status, reason=reason)
     r = await auth_client.post(f"/api/v1/jobs/{job_id}/approve")
     assert r.status_code == 409
 
@@ -119,30 +122,33 @@ async def test_skip_library_check_continues_whatever_the_verdict(app, settings, 
     assert (job.status, job.stage) == ("queued", "transfer")
 
 
-async def _staged(settings, stage, status):
-    _, job_id = await _job(settings, status)
+async def _staged(settings, stage, status, reason=None):
+    _, job_id = await _job(settings, status, reason=reason)
     async with get_session_factory(settings)() as session:
         (await session.get_one(Job, job_id)).stage = stage
         await session.commit()
     return job_id
 
 
-@pytest.mark.parametrize("status", ["waiting_library", "waiting_approval", "needs_attention"])
-async def test_skip_library_requeues_parked_job(auth_client, settings, status):
-    job_id = await _staged(settings, "check_library", status)
+@pytest.mark.parametrize(
+    "status,reason",
+    [("blocked", "not_in_library"), ("blocked", "approval"), ("needs_attention", "rejected")],
+)
+async def test_skip_library_requeues_parked_job(auth_client, settings, status, reason):
+    job_id = await _staged(settings, "check_library", status, reason)
     r = await auth_client.post(f"/api/v1/jobs/{job_id}/skip-library")
     assert r.status_code == 200, r.text
     job = await _get(settings, job_id)
-    assert (job.status, job.error_code) == ("queued", None)
+    assert (job.status, job.reason) == ("queued", None)
     assert job.config_snapshot_json["skip_library"] is True
 
 
 async def test_skip_library_while_downloading_is_remembered(auth_client, settings):
-    job_id = await _staged(settings, "source_download", "waiting_source")
+    job_id = await _staged(settings, "source_download", "blocked", "source_not_ready")
     r = await auth_client.post(f"/api/v1/jobs/{job_id}/skip-library")
     assert r.status_code == 200, r.text
     job = await _get(settings, job_id)
-    assert job.status == "waiting_source"
+    assert (job.status, job.reason) == ("blocked", "source_not_ready")
     assert job.config_snapshot_json["skip_library"] is True
 
 
@@ -160,7 +166,7 @@ async def test_skip_library_reopens_job_ended_as_already_in_library(auth_client,
     job_id = await _staged(settings, "check_library", "skipped")
     async with get_session_factory(settings)() as session:
         job = await session.get_one(Job, job_id)
-        job.error_code, job.ended_at = "already_in_library", datetime.now(UTC)
+        job.reason, job.ended_at = "already_in_library", datetime.now(UTC)
         await session.commit()
     r = await auth_client.post(f"/api/v1/jobs/{job_id}/skip-library")
     assert r.status_code == 200, r.text

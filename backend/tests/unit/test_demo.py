@@ -13,7 +13,7 @@ async def test_demo_seeds_and_ticks(app, auth_client):
     jobs = (await auth_client.get("/api/v1/jobs?limit=100")).json()
     assert jobs["total"] == len(JOBS) + 1  # + the showcase job
     states = {j["status"] for j in jobs["items"]}
-    assert {"waiting_source", "running", "failed", "completed", "paused"} <= states
+    assert {"blocked", "running", "needs_attention", "completed", "paused"} <= states
 
     transfer = next(
         j for j in jobs["items"] if j["stage"] == "transfer" and j["status"] == "running"
@@ -54,5 +54,5 @@ async def test_showcase_plays_every_stage_and_replays(app, auth_client, monkeypa
         assert {s for s, _, _ in seen} == set(STAGES)
         for stage, job_stage, status in seen:
             assert job_stage == stage
-            assert status == ("waiting_source" if stage == "source_download" else "running")
+            assert status == ("blocked" if stage == "source_download" else "running")
         seen.clear()

@@ -1,8 +1,8 @@
 """Creating jobs and tracking the seedbox download stage.
 
 A job exists from the first scan that sees a tagged torrent. While the torrent
-downloads on the seedbox the job sits in ``source_download`` with status
-``waiting_source``; no worker runs it. Discovery writes the torrent's progress
+downloads on the seedbox the job sits in ``source_download``, ``blocked`` on
+``source_not_ready``; no worker runs it. Discovery writes the torrent's progress
 into that stage's run on every scan and moves the job to ``check_library``
 once the seedbox is done.
 """
@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import Job, SourceItem, SourceLabelRule, StageRun
 from app.database.repositories import JobRepository, SourceRepository
-from app.domain.models import JobStage, JobStatus, RemoteFileDTO, SourceStatus
+from app.domain.models import JobStage, JobStatus, Reason, RemoteFileDTO, SourceStatus
 from app.jobs.stages.base import Stage
 from app.logging_buffer import named
 from app.settings import Settings
@@ -39,11 +39,18 @@ def item_complete(item: SourceItem) -> bool:
     )
 
 
-def initial_position(item: SourceItem) -> tuple[str, str]:
-    """(stage, status) a new or restarted job starts at."""
-    if item_complete(item):
-        return JobStage.CHECK_LIBRARY, JobStatus.QUEUED
-    return JobStage.SOURCE_DOWNLOAD, JobStatus.WAITING_SOURCE
+def initial_stage(item: SourceItem) -> JobStage:
+    """The stage a new or restarted job starts at."""
+    return JobStage.CHECK_LIBRARY if item_complete(item) else JobStage.SOURCE_DOWNLOAD
+
+
+def make_ready(job: Job) -> None:
+    """Let a job run again. No worker runs the seedbox download (discovery tracks it), so
+    a job there waits for the source instead of queuing."""
+    if job.stage == JobStage.SOURCE_DOWNLOAD:
+        job.set_status(JobStatus.BLOCKED, Reason.SOURCE_NOT_READY)
+    else:
+        job.set_status(JobStatus.QUEUED)
 
 
 async def start_download_run(session: AsyncSession, job_id: str) -> None:
@@ -87,16 +94,16 @@ async def create_job(
         "title": item.title,
         "approved": approved,
     }
-    stage, status = initial_position(item)
+    stage = initial_stage(item)
     job_repo = JobRepository(session)
     job = await job_repo.create(
         source_item_id=item.id,
         rule_id=rule.id,
         config_snapshot_json=config_snapshot,
         priority=rule.priority,
-        status=status,
         stage=stage,
     )
+    make_ready(job)
     if stage == JobStage.SOURCE_DOWNLOAD:
         await start_download_run(session, job.id)
     await job_repo.add_event(
@@ -144,7 +151,7 @@ async def update_download(
         run.status = Stage.Status.SUCCEEDED
         run.ended_at = _utcnow()
         job.stage = JobStage.CHECK_LIBRARY
-        job.status = JobStatus.QUEUED
+        job.set_status(JobStatus.QUEUED)
         await JobRepository(session).add_event(
             job_id=job.id,
             severity="info",

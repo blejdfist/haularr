@@ -132,8 +132,8 @@ class JobRunner:
                 .values(
                     status=status,
                     ended_at=_utcnow(),
-                    error_code=reason,
-                    error_detail=detail or None,
+                    reason=reason,
+                    reason_detail=detail or None,
                 )
             )
             await session.commit()

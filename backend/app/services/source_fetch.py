@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import SourceInstance, TransferEndpoint, TransferInstance
-from app.domain.models import Reason
+from app.domain.models import JobStage, JobStatus, Reason
 from app.security import decrypt_secret, encrypt_secret
 
 log = logging.getLogger(__name__)
@@ -89,7 +89,9 @@ async def resume_waiting_jobs(session: AsyncSession, source_id: str, transfer_id
         (
             await session.execute(
                 select(Job).where(
-                    Job.status == "waiting_transfer", Job.error_code == Reason.NOT_CONFIGURED
+                    Job.status == JobStatus.BLOCKED,
+                    Job.reason == Reason.NOT_CONFIGURED,
+                    Job.stage == JobStage.TRANSFER,
                 )
             )
         )
@@ -102,9 +104,7 @@ async def resume_waiting_jobs(session: AsyncSession, source_id: str, transfer_id
             continue
         # JSON column: assign a new dict so the change is detected
         job.config_snapshot_json = {**job.config_snapshot_json, "transfer_id": transfer_id}
-        job.status = "queued"
-        job.error_code = None
-        job.error_detail = None
+        job.set_status(JobStatus.QUEUED)
         n += 1
     return n
 

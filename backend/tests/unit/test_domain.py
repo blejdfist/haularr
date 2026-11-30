@@ -32,7 +32,7 @@ def test_eligibility_status_values():
 def test_job_status_values():
     assert JobStatus.QUEUED == "queued"
     assert JobStatus.RUNNING == "running"
-    assert JobStatus.FAILED == "failed"
+    assert JobStatus.BLOCKED == "blocked"
     assert JobStatus.COMPLETED == "completed"
     assert JobStatus.PAUSED == "paused"
     assert JobStatus.NEEDS_ATTENTION == "needs_attention"

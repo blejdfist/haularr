@@ -24,6 +24,7 @@ async def test_dashboard_empty(auth_client):
     assert "running" in jobs
     assert "completed" in jobs
     assert "needs_attention" in jobs
+    assert "blocked" in jobs
     assert "completed_today" in jobs
 
 
@@ -76,17 +77,17 @@ async def _seed(settings, specs, error=None):
 
 @pytest.mark.asyncio
 async def test_dashboard_completed_7d(auth_client, settings):
-    await _seed(settings, [("completed", 2), ("completed", 10), ("completed_with_warnings", 1)])
+    await _seed(settings, [("completed", 2), ("completed", 10), ("completed", 1)])
     jobs = (await auth_client.get("/api/v1/dashboard")).json()["jobs"]
     assert jobs["completed_7d"] == 2
 
 
 @pytest.mark.asyncio
 async def test_dashboard_by_status(auth_client, settings):
-    await _seed(settings, [("queued", None), ("waiting_source", None)])
+    await _seed(settings, [("queued", None), ("blocked", None)])
     assert (await auth_client.get("/api/v1/dashboard")).json()["jobs"]["by_status"] == {
         "queued": 1,
-        "waiting_source": 1,
+        "blocked": 1,
     }
 
 

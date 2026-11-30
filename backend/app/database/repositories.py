@@ -14,6 +14,7 @@ from sqlalchemy import and_, case, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.domain.models import JobStatus
 from app.logging_buffer import job_name
 
 _event_log = logging.getLogger("app.jobs.events")
@@ -386,7 +387,7 @@ class JobRepository:
     async def has_cancelled_for_item(self, source_item_id: str) -> bool:
         result = await self.session.execute(
             select(Job.id)
-            .where(Job.source_item_id == source_item_id, Job.status == "cancelled")
+            .where(Job.source_item_id == source_item_id, Job.status == JobStatus.CANCELLED)
             .limit(1)
         )
         return result.first() is not None
@@ -424,7 +425,7 @@ class JobRepository:
         # Creation order stays stable through progress, completion and restarts.
         order = [Job.created_at.desc(), Job.id.asc()]
         if sort == "attention":
-            order.insert(0, case((Job.status.in_(["failed", "needs_attention"]), 0), else_=1))
+            order.insert(0, case((Job.status == JobStatus.NEEDS_ATTENTION, 0), else_=1))
         query = query.order_by(*order).offset(offset).limit(limit)
         result = await self.session.execute(query)
         return result.scalars().all(), total
@@ -437,6 +438,10 @@ class JobRepository:
         now: datetime,
     ) -> Job | None:
         """Atomic claim of the next eligible job in any of the given stages."""
+        eligible = or_(
+            Job.status == JobStatus.QUEUED,
+            and_(Job.status == JobStatus.BLOCKED, Job.next_run_at <= now),
+        )
         # Find candidate IDs
         subq = (
             select(Job.id)
@@ -444,13 +449,7 @@ class JobRepository:
                 and_(
                     Job.stage.in_(stages),
                     Job.ended_at.is_(None),
-                    or_(
-                        Job.status == "queued",
-                        and_(
-                            Job.status == "retry_wait",
-                            Job.next_run_at <= now,
-                        ),
-                    ),
+                    eligible,
                 )
             )
             .order_by(Job.priority.desc(), Job.created_at.asc())
@@ -459,20 +458,12 @@ class JobRepository:
         # Atomic update
         result = await self.session.execute(
             update(Job)
-            .where(
-                and_(
-                    Job.id.in_(subq),
-                    or_(
-                        Job.status == "queued",
-                        and_(
-                            Job.status == "retry_wait",
-                            Job.next_run_at <= now,
-                        ),
-                    ),
-                )
-            )
+            .where(and_(Job.id.in_(subq), eligible))
             .values(
-                status="waiting",
+                status=JobStatus.WAITING,
+                reason=None,
+                reason_detail=None,
+                next_run_at=None,
                 worker_token=worker_token,
                 lease_expires_at=lease_until,
                 updated_at=_utcnow(),

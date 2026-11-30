@@ -121,7 +121,7 @@ async def test_retention_preserves_failed_jobs(app, settings):
             source_item_id=item.id,
             rule_id=rule.id,
             config_snapshot_json={},
-            status=JobStatus.FAILED,
+            status=JobStatus.NEEDS_ATTENTION,
             stage=JobStage.TRANSFER,
             ended_at=old_time,
         )

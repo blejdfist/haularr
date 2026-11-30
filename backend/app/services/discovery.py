@@ -234,7 +234,7 @@ class DiscoveryService:
                             )
                         ),
                         # Open jobs, plus ones an earlier build ended as skipped for this reason.
-                        Job.ended_at.is_(None) | (Job.error_code == Reason.SOURCE_REMOVED),
+                        Job.ended_at.is_(None) | (Job.reason == Reason.SOURCE_REMOVED),
                     )
                 )
             ).all()
@@ -244,15 +244,14 @@ class DiscoveryService:
                 if remote_id in listed:
                     continue
                 if job.stage == JobStage.SOURCE_DOWNLOAD and job.ended_at is None:
-                    job.status = JobStatus.NEEDS_ATTENTION
-                    job.error_code = Reason.SOURCE_REMOVED
-                    job.error_detail = "Removed from seedbox before it finished"
+                    message = "Removed from seedbox before it finished"
+                    job.set_status(JobStatus.NEEDS_ATTENTION, Reason.SOURCE_REMOVED, message)
                     await repo.add_event(
                         job_id=job.id,
                         severity="error",
                         kind="stage.needs_attention",
                         stage=job.stage,
-                        message=job.error_detail,
+                        message=message,
                     )
                 else:
                     gone.append(job.id)
@@ -345,8 +344,12 @@ class DiscoveryService:
                 await update_download(session, active, item, files)
                 await session.commit()
                 return
-            if active and active.status == JobStatus.WAITING_LIBRARY and not progress_only:
-                active.status = JobStatus.QUEUED  # ask the library again
+            if (
+                active
+                and (active.status, active.reason) == (JobStatus.BLOCKED, Reason.NOT_IN_LIBRARY)
+                and not progress_only
+            ):
+                active.set_status(JobStatus.QUEUED)  # ask the library again
                 await session.commit()
                 return
 

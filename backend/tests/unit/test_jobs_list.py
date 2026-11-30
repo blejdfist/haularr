@@ -57,10 +57,10 @@ async def _seed(settings, specs, library_id="lib-1"):
 
 @pytest.mark.asyncio
 async def test_status_accepts_comma_list(auth_client, settings):
-    await _seed(settings, [("failed", 3), ("running", 2), ("completed", 1)])
-    r = await auth_client.get("/api/v1/jobs?status=failed,running")
+    await _seed(settings, [("needs_attention", 3), ("running", 2), ("completed", 1)])
+    r = await auth_client.get("/api/v1/jobs?status=needs_attention,running")
     assert r.status_code == 200
-    assert {i["status"] for i in r.json()["items"]} == {"failed", "running"}
+    assert {i["status"] for i in r.json()["items"]} == {"needs_attention", "running"}
     assert r.json()["total"] == 2
 
 

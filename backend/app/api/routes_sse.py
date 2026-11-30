@@ -23,15 +23,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.routes_logs import _UUID, _names
 from app.database.models import Job, JobFile, StageRun
 from app.database.session import get_session_factory
+from app.domain.models import JobStatus
 from app.jobs.stages.base import Stage
 from app.logging_buffer import get_log_handler
 
 router = APIRouter(tags=["events"])
 
 TICK = 1.0  # seconds between change checks
-# Jobs whose progress moves without touching the job row: running stages, and torrents
-# downloading on the seedbox (discovery writes their progress to the stage run).
-_LIVE = ("running", "waiting_source")
 KEEPALIVE = 15.0  # seconds of silence before a comment line, so clients can spot dead streams
 
 
@@ -66,20 +64,20 @@ async def job_changes(
 
     ``sent`` maps job id to the last state sent, so heartbeats (which bump
     ``updated_at`` without changing anything visible) produce no events.
-    Live jobs (_LIVE) are always checked: extract and seedbox progress live on the stage run
-    and file rows (added up front, then flipped per transfer) do not touch the
-    job row. ``files`` counts them by transfer status, so a file appearing or
-    changing state is a change too.
+    Live jobs (running, or downloading on the seedbox) are always checked: extract and
+    seedbox progress live on the stage run and file rows (added up front, then flipped
+    per transfer), which do not touch the job row. ``files`` counts them by transfer
+    status, so a file appearing or changing state is a change too.
     """
     # ponytail: unindexed updated_at scan; fine while retention keeps the jobs table small.
-    is_live = Job.status.in_(_LIVE)
+    is_live = or_(Job.status == JobStatus.RUNNING, Job.downloading)
     changed = is_live if since is None else or_(Job.updated_at >= since, is_live)
     jobs = (await session.execute(select(Job).where(changed))).scalars().all()
-    running = [j.id for j in jobs if j.status in _LIVE]
+    live = [j.id for j in jobs if j.status == JobStatus.RUNNING or j.downloading]
     files: dict[str, dict[str, int]] = {}
     for job_id, status, n in await session.execute(
         select(JobFile.job_id, JobFile.transfer_status, func.count())
-        .where(JobFile.job_id.in_(running))
+        .where(JobFile.job_id.in_(live))
         .group_by(JobFile.job_id, JobFile.transfer_status)
     ):
         files.setdefault(job_id, {})[status] = n
@@ -87,7 +85,7 @@ async def job_changes(
         (
             await session.execute(
                 select(StageRun.job_id, StageRun.progress_json).where(
-                    StageRun.job_id.in_(running),
+                    StageRun.job_id.in_(live),
                     StageRun.status == Stage.Status.RUNNING,
                 )
             )
@@ -108,11 +106,13 @@ async def job_changes(
             "id": j.id,
             "status": j.status,
             "stage": j.stage,
-            "error_code": j.error_code,
+            "downloading": j.downloading,
+            "reason": j.reason,
+            "reason_detail": j.reason_detail,
             "download_bytes_done": j.download_bytes_done,
             "download_bytes_total": j.download_bytes_total,
             "stage_progress": stage_progress,
-            "progress": round(done * 100 / total) if j.status in _LIVE and total else None,
+            "progress": round(done * 100 / total) if j.id in live and total else None,
             "files": files.get(j.id),
         }
         key = json.dumps(event, sort_keys=True)

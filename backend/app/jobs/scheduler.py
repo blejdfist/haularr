@@ -146,16 +146,15 @@ class JobScheduler:
         factory = get_session_factory(self.settings)
         async with factory() as session:
             repo = JobRepository(session)
+            job = await repo.get(job_id)
+            if not job:
+                return
             following = next_stage(JobStage(stage))
+            job.worker_token = job.lease_expires_at = None
             if following is None:
                 # Last stage — mark completed
-                await repo.update(
-                    job_id,
-                    status=JobStatus.COMPLETED,
-                    ended_at=_utcnow(),
-                    worker_token=None,
-                    lease_expires_at=None,
-                )
+                job.set_status(JobStatus.COMPLETED)
+                job.ended_at = _utcnow()
                 await repo.add_event(
                     job_id=job_id,
                     severity="info",
@@ -163,16 +162,9 @@ class JobScheduler:
                     message="Job completed successfully",
                 )
             else:
-                await repo.update(
-                    job_id,
-                    status=JobStatus.QUEUED,
-                    stage=following,
-                    worker_token=None,
-                    lease_expires_at=None,
-                    attempts=0,
-                    error_code=None,  # a retried stage's error no longer applies
-                    error_detail=None,
-                )
+                job.set_status(JobStatus.QUEUED)
+                job.stage = following
+                job.attempts = 0
                 await repo.add_event(
                     job_id=job_id,
                     severity="info",
@@ -192,24 +184,22 @@ class JobScheduler:
             job = await repo.get(job_id)
             if not job:
                 return
-            reason = result.reason
-            changes: dict[str, Any] = {}
-            details: dict[str, Any] = {"reason": reason}
+            retry_at = None
+            details: dict[str, Any] = {"reason": result.reason}
             severity, kind, message = "info", "stage.parked", result.detail
             attempts = job.attempts + 1
 
             if result.status == Stage.Status.STOPPED:
                 status = JobStatus.SKIPPED
-                changes["ended_at"] = _utcnow()
+                job.ended_at = _utcnow()
             elif result.status == Stage.Status.BLOCKED:
-                assert result.reason
-                status = _BLOCKED[result.reason]
+                status = JobStatus.BLOCKED
             elif result.status == Stage.Status.FAILED and attempts < self.settings.retry_limit:
                 # Exponential backoff with jitter
                 backoff = min(2**attempts + random.uniform(0, 5), 300)
-                status = JobStatus.RETRY_WAIT
-                changes["attempts"] = attempts
-                changes["next_run_at"] = _utcnow() + timedelta(seconds=backoff)
+                status = JobStatus.BLOCKED
+                job.attempts = attempts
+                retry_at = _utcnow() + timedelta(seconds=backoff)
                 details["backoff_seconds"] = backoff
                 severity, kind = "warning", "stage.retry"
                 message = (
@@ -226,15 +216,8 @@ class JobScheduler:
                     kind = "stage.needs_attention"
                     message = f"Stage {stage} needs attention: {result.detail}"
 
-            await repo.update(
-                job_id,
-                status=status,
-                error_code=reason,
-                error_detail=result.detail,
-                worker_token=None,
-                lease_expires_at=None,
-                **changes,
-            )
+            job.set_status(status, result.reason, result.detail, retry_at)
+            job.worker_token = job.lease_expires_at = None
             await repo.add_event(
                 job_id=job_id,
                 severity=severity,
@@ -250,12 +233,11 @@ class JobScheduler:
         factory = get_session_factory(self.settings)
         async with factory() as session:
             repo = JobRepository(session)
-            await repo.update(
-                job_id,
-                status=JobStatus.PAUSED,
-                worker_token=None,
-                lease_expires_at=None,
-            )
+            job = await repo.get(job_id)
+            if not job:
+                return
+            job.set_status(JobStatus.PAUSED)
+            job.worker_token = job.lease_expires_at = None
             await repo.add_event(
                 job_id=job_id,
                 severity="info",
@@ -264,11 +246,3 @@ class JobScheduler:
                 message=f"Stage {stage} cancelled",
             )
             await session.commit()
-
-
-# The waiting status for each reason a stage blocks on.
-_BLOCKED: dict[Reason, JobStatus] = {
-    Reason.NOT_CONFIGURED: JobStatus.WAITING_TRANSFER,  # saving fetch config requeues it
-    Reason.NOT_IN_LIBRARY: JobStatus.WAITING_LIBRARY,  # discovery requeues it every scan
-    Reason.APPROVAL: JobStatus.WAITING_APPROVAL,  # POST /jobs/{id}/approve requeues it
-}

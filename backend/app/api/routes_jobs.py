@@ -8,10 +8,12 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import select
 
-from app.database.models import LibraryInstance, SourceItem
+from app.database.models import Job, LibraryInstance, SourceItem
 from app.database.repositories import JobRepository
 from app.database.session import SessionDep
+from app.domain.models import JobStage, JobStatus, Reason
 from app.jobs.stages.base import Stage
+from app.services.jobs import make_ready
 
 router = APIRouter(tags=["jobs"])
 
@@ -19,7 +21,9 @@ router = APIRouter(tags=["jobs"])
 @router.get("/jobs")
 async def list_jobs(
     session: SessionDep,
-    status: str | None = Query(None, description="Comma-separated statuses, e.g. `failed,paused`."),
+    status: str | None = Query(
+        None, description="Comma-separated statuses, e.g. `blocked,paused`."
+    ),
     stage: str | None = Query(None, description="Current stage, e.g. `download`."),
     source_id: str | None = Query(None),
     sort: Literal["newest", "attention"] = Query(
@@ -82,8 +86,8 @@ async def get_job(job_id: str, session: SessionDep):
             "status": r.status,
             "started_at": r.started_at.isoformat() if r.started_at else None,
             "ended_at": r.ended_at.isoformat() if r.ended_at else None,
-            "error_code": r.error_code,
-            "error_detail": r.error_detail,
+            "reason": r.reason,
+            "reason_detail": r.reason_detail,
             "progress": r.progress_json,
         }
         for r in obj.stage_runs
@@ -114,55 +118,51 @@ async def get_job(job_id: str, session: SessionDep):
     return result
 
 
-async def _ready_status(repo: JobRepository, job_id: str) -> str:
-    """Status a job goes back to when it may run again. No worker runs the seedbox
-    download (discovery tracks it), so a job there waits for the source instead of queuing."""
+async def _get_job(repo: JobRepository, job_id: str) -> Job:
     job = await repo.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
-    return "waiting_source" if job.stage == "source_download" else "queued"
+    return job
 
 
 @router.post("/jobs/{job_id}/pause")
 async def pause_job(job_id: str, session: SessionDep):
     """Pause a job; the scheduler skips it until resumed."""
     repo = JobRepository(session)
-    obj = await repo.update(job_id, status="paused")
-    if not obj:
-        raise HTTPException(status_code=404, detail="Job not found")
+    job = await _get_job(repo, job_id)
+    job.set_status(JobStatus.PAUSED)
     await repo.add_event(
         job_id=job_id, severity="info", kind="job.paused", message="Job paused by user"
     )
     await session.commit()
-    return {"status": "paused", "job_id": job_id}
+    return {"status": job.status, "job_id": job_id}
 
 
 @router.post("/jobs/{job_id}/resume")
 async def resume_job(job_id: str, session: SessionDep):
     """Resume a paused job."""
     repo = JobRepository(session)
-    status = await _ready_status(repo, job_id)
-    await repo.update(job_id, status=status, next_run_at=None)
+    job = await _get_job(repo, job_id)
+    make_ready(job)
     await repo.add_event(
         job_id=job_id, severity="info", kind="job.resumed", message="Job resumed by user"
     )
     await session.commit()
-    return {"status": status, "job_id": job_id}
+    return {"status": job.status, "job_id": job_id}
 
 
 @router.post("/jobs/{job_id}/retry")
 async def retry_job(job_id: str, session: SessionDep):
     """Retry a failed job from its current stage, resetting its attempt count."""
     repo = JobRepository(session)
-    status = await _ready_status(repo, job_id)
-    await repo.update(
-        job_id, status=status, attempts=0, next_run_at=None, error_code=None, error_detail=None
-    )
+    job = await _get_job(repo, job_id)
+    make_ready(job)
+    job.attempts = 0
     await repo.add_event(
         job_id=job_id, severity="info", kind="job.retry", message="Job retry requested by user"
     )
     await session.commit()
-    return {"status": status, "job_id": job_id}
+    return {"status": job.status, "job_id": job_id}
 
 
 @router.post("/jobs/{job_id}/restart")
@@ -170,29 +170,17 @@ async def restart_job(job_id: str, session: SessionDep):
     """Run the job again from the first stage, e.g. after its files were deleted."""
     from sqlalchemy import delete, update
 
-    from app.database.models import JobFile, SourceItem, StageRun
-    from app.domain.models import JobStage, Reason
-    from app.services.jobs import initial_position, start_download_run
+    from app.database.models import JobFile, StageRun
+    from app.services.jobs import initial_stage, start_download_run
 
     repo = JobRepository(session)
-    job = await repo.get(job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
+    job = await _get_job(repo, job_id)
     item = await session.get(SourceItem, job.source_item_id)
-    stage, status = initial_position(item) if item else (JobStage.CHECK_LIBRARY, "queued")
-    await repo.update(
-        job_id,
-        stage=stage,
-        status=status,
-        attempts=0,
-        next_run_at=None,
-        error_code=None,
-        error_detail=None,
-        ended_at=None,
-        worker_token=None,
-        lease_expires_at=None,
-        download_bytes_done=0,
-    )
+    job.stage = initial_stage(item) if item else JobStage.CHECK_LIBRARY
+    make_ready(job)
+    job.attempts = 0
+    job.ended_at = job.worker_token = job.lease_expires_at = None
+    job.download_bytes_done = 0
     await session.execute(
         delete(JobFile).where(JobFile.job_id == job_id)
     )  # re-download from scratch
@@ -202,11 +190,11 @@ async def restart_job(job_id: str, session: SessionDep):
         .where(StageRun.job_id == job_id, StageRun.status == Stage.Status.RUNNING)
         .values(
             status=Stage.Status.FAILED,
-            error_code=Reason.INTERRUPTED,
-            error_detail="Job restarted by user",
+            reason=Reason.INTERRUPTED,
+            reason_detail="Job restarted by user",
         )
     )
-    if stage == JobStage.SOURCE_DOWNLOAD:
+    if job.stage == JobStage.SOURCE_DOWNLOAD:
         await start_download_run(session, job_id)
     await repo.add_event(
         job_id=job_id,
@@ -215,32 +203,25 @@ async def restart_job(job_id: str, session: SessionDep):
         message="Job restarted from the beginning by user",
     )
     await session.commit()
-    return {"status": "queued", "job_id": job_id}
+    return {"status": job.status, "job_id": job_id}
 
 
 @router.post("/jobs/{job_id}/approve")
 async def approve_job(job_id: str, session: SessionDep):
     """Start a job whose tag rule doesn't process automatically; 409 unless it is waiting for that."""
     repo = JobRepository(session)
-    job = await repo.get(job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-    if job.status != "waiting_approval":
+    job = await _get_job(repo, job_id)
+    if (job.status, job.reason) != (JobStatus.BLOCKED, Reason.APPROVAL):
         raise HTTPException(
             status_code=409, detail=f"Job is {job.status}, not waiting for approval"
         )
-    await repo.update(
-        job_id,
-        status="queued",
-        error_code=None,
-        error_detail=None,
-        config_snapshot_json={**job.config_snapshot_json, "approved": True},
-    )
+    job.set_status(JobStatus.QUEUED)
+    job.config_snapshot_json = {**job.config_snapshot_json, "approved": True}
     await repo.add_event(
         job_id=job_id, severity="info", kind="job.approved", message="Job started by user"
     )
     await session.commit()
-    return {"status": "queued", "job_id": job_id}
+    return {"status": job.status, "job_id": job_id}
 
 
 @router.post("/jobs/{job_id}/skip-library")
@@ -249,24 +230,18 @@ async def skip_library_check(job_id: str, session: SessionDep):
     parses as one title); at import the library matches each file on its own. Starting it this
     way also counts as approval. Allowed until the job is past the library check."""
     repo = JobRepository(session)
-    job = await repo.get(job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-    if job.stage not in ("source_download", "check_library") or job.status in (
-        "waiting",
-        "running",
-        "cancelled",
+    job = await _get_job(repo, job_id)
+    if job.stage not in (JobStage.SOURCE_DOWNLOAD, JobStage.CHECK_LIBRARY) or job.status in (
+        JobStatus.WAITING,
+        JobStatus.RUNNING,
+        JobStatus.CANCELLED,
     ):
         raise HTTPException(status_code=409, detail="Job is already past the library check")
-    changes: dict = {
-        "config_snapshot_json": {**job.config_snapshot_json, "skip_library": True, "approved": True}
-    }
-    if job.stage == "check_library":
+    job.config_snapshot_json = {**job.config_snapshot_json, "skip_library": True, "approved": True}
+    if job.stage == JobStage.CHECK_LIBRARY:
         # Also reopens a job ended as "Already in library": a pack can parse as one of its movies.
-        changes.update(
-            status="queued", error_code=None, error_detail=None, next_run_at=None, ended_at=None
-        )
-    await repo.update(job_id, **changes)
+        job.set_status(JobStatus.QUEUED)
+        job.ended_at = None
     await repo.add_event(
         job_id=job_id,
         severity="info",
@@ -274,7 +249,7 @@ async def skip_library_check(job_id: str, session: SessionDep):
         message="Library check skipped by user",
     )
     await session.commit()
-    return {"status": changes.get("status", job.status), "job_id": job_id}
+    return {"status": job.status, "job_id": job_id}
 
 
 @router.post("/jobs/{job_id}/cancel")
@@ -283,23 +258,23 @@ async def cancel_job(job_id: str, session: SessionDep):
     from datetime import datetime
 
     repo = JobRepository(session)
-    obj = await repo.update(job_id, status="cancelled", ended_at=datetime.now(UTC))
-    if not obj:
-        raise HTTPException(status_code=404, detail="Job not found")
+    job = await _get_job(repo, job_id)
+    job.set_status(JobStatus.CANCELLED)
+    job.ended_at = datetime.now(UTC)
     await repo.add_event(
         job_id=job_id, severity="info", kind="job.cancelled", message="Job cancelled by user"
     )
     await session.commit()
-    return {"status": "cancelled", "job_id": job_id}
+    return {"status": job.status, "job_id": job_id}
 
 
 @router.post("/jobs/{job_id}/retry-import")
 async def retry_import(job_id: str, session: SessionDep):
     """Run the library import again (from the inspect/import stage)."""
     repo = JobRepository(session)
-    obj = await repo.update(job_id, stage="inspect_import", status="queued")
-    if not obj:
-        raise HTTPException(status_code=404, detail="Job not found")
+    job = await _get_job(repo, job_id)
+    job.stage = JobStage.INSPECT_IMPORT
+    job.set_status(JobStatus.QUEUED)
     await repo.add_event(
         job_id=job_id,
         severity="info",
@@ -307,7 +282,7 @@ async def retry_import(job_id: str, session: SessionDep):
         message="Import retry requested by user",
     )
     await session.commit()
-    return {"status": "queued", "job_id": job_id, "stage": "inspect_import"}
+    return {"status": job.status, "job_id": job_id, "stage": job.stage}
 
 
 def _job_to_dict(obj: Any) -> dict:
@@ -317,6 +292,7 @@ def _job_to_dict(obj: Any) -> dict:
         "rule_id": obj.rule_id,
         "status": obj.status,
         "stage": obj.stage,
+        "downloading": obj.downloading,
         "attempts": obj.attempts,
         "priority": obj.priority,
         "config_snapshot": obj.config_snapshot_json,
@@ -324,8 +300,8 @@ def _job_to_dict(obj: Any) -> dict:
         "created_at": obj.created_at.isoformat() if obj.created_at else None,
         "updated_at": obj.updated_at.isoformat() if obj.updated_at else None,
         "ended_at": obj.ended_at.isoformat() if obj.ended_at else None,
-        "error_code": obj.error_code,
-        "error_detail": obj.error_detail,
+        "reason": obj.reason,
+        "reason_detail": obj.reason_detail,
         "download_bytes_total": obj.download_bytes_total,
         "download_bytes_done": obj.download_bytes_done,
     }

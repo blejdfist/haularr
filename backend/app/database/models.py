@@ -19,8 +19,11 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON, DateTime
+
+from app.domain.models import JobStage, JobStatus, Reason
 
 
 def _utcnow() -> datetime:
@@ -320,8 +323,8 @@ class Job(Base):
         DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow
     )
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    error_code: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    error_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reason: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    reason_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
     download_bytes_total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     download_bytes_done: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     idempotency_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -343,6 +346,33 @@ class Job(Base):
         "NotificationDelivery", cascade="all, delete-orphan"
     )
 
+    def set_status(
+        self,
+        status: JobStatus,
+        reason: Reason | None = None,
+        detail: str = "",
+        retry_at: datetime | None = None,
+    ) -> None:
+        """The one way to change a job's status, so reason and retry time always match it."""
+        if status in (JobStatus.BLOCKED, JobStatus.NEEDS_ATTENTION):
+            if reason is None:
+                raise ValueError(f"A {status} job needs a reason")
+        elif status != JobStatus.SKIPPED and (reason or detail):
+            raise ValueError(f"A {status} job takes no reason")
+        self.status = status
+        self.reason = reason
+        self.reason_detail = detail or None
+        self.next_run_at = retry_at
+
+    @hybrid_property
+    def downloading(self) -> bool:
+        """Waiting for the torrent on the seedbox: discovery tracks it, no worker runs it."""
+        return (
+            (self.stage == JobStage.SOURCE_DOWNLOAD)
+            & (self.status == JobStatus.BLOCKED)
+            & (self.reason == Reason.SOURCE_NOT_READY)
+        )
+
 
 class StageRun(Base):
     __tablename__ = "stage_runs"
@@ -356,8 +386,8 @@ class StageRun(Base):
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     progress_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
-    error_code: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    error_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reason: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    reason_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
     metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
 
     job: Mapped[Job] = relationship("Job", back_populates="stage_runs")

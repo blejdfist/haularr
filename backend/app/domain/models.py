@@ -40,22 +40,17 @@ class EligibilityStatus(StrEnum):
 
 
 class JobStatus(StrEnum):
+    """What state a job is in; ``Reason`` says why."""
+
     QUEUED = "queued"
     WAITING = "waiting"  # claimed; waits for a task slot
     RUNNING = "running"
-    WAITING_SOURCE = "waiting_source"  # torrent still downloading on the seedbox
-    WAITING_TRANSFER = "waiting_transfer"  # done on seedbox, no fetch configured
-    WAITING_LIBRARY = "waiting_library"  # not registered in the library yet
-    WAITING_APPROVAL = "waiting_approval"  # manual rule: waits for the user to start it
-    WAITING_EXTERNAL = "waiting_external"
-    RETRY_WAIT = "retry_wait"
-    PAUSED = "paused"
+    BLOCKED = "blocked"  # waits for the seedbox, the user, config or a retry
     NEEDS_ATTENTION = "needs_attention"
-    FAILED = "failed"
+    PAUSED = "paused"
     COMPLETED = "completed"
-    COMPLETED_WITH_WARNINGS = "completed_with_warnings"
-    CANCELLED = "cancelled"
     SKIPPED = "skipped"
+    CANCELLED = "cancelled"
 
 
 class JobStage(StrEnum):

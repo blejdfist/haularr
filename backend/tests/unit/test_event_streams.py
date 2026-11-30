@@ -85,12 +85,12 @@ def test_log_since_returns_only_newer_matching_entries():
 async def test_downloading_job_streams_progress(app, settings):
     from app.database.models import StageRun
 
-    await _seed(settings, [("waiting_source", 1)])
+    await _seed(settings, [("blocked", 1)])
     factory = get_session_factory(settings)
     sent: dict[str, str] = {}
     async with factory() as s:
         job = (await s.execute(select(Job))).scalar_one()
-        job.stage = "source_download"
+        job.stage, job.reason = "source_download", "source_not_ready"
         run = StageRun(
             job_id=job.id,
             stage="source_download",
@@ -101,6 +101,7 @@ async def test_downloading_job_streams_progress(app, settings):
         await s.commit()
         [c], since = await job_changes(s, None, sent)
         assert (c["progress"], c["stage_progress"]["bytes_done"]) == (25, 25)
+        assert c["downloading"] is True
 
         # Discovery only touches the stage run, not the job row: still a change.
         run.progress_json = {"bytes_done": 60, "bytes_total": 100}

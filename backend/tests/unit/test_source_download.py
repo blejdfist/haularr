@@ -106,7 +106,7 @@ async def test_incomplete_tagged_item_creates_downloading_job(seedbox, settings,
     await scan()
 
     [job] = await _jobs(settings)
-    assert (job.stage, job.status) == ("source_download", "waiting_source")
+    assert (job.stage, job.status) == ("source_download", "blocked")
     assert (await _download_run(settings, job.id)).status == "running"
     assert called == []
 
@@ -159,7 +159,7 @@ async def test_paused_incomplete_torrent_stays_downloading(seedbox, settings):
     await scan()
 
     [job] = await _jobs(settings)
-    assert (job.stage, job.status) == ("source_download", "waiting_source")
+    assert (job.stage, job.status) == ("source_download", "blocked")
 
 
 async def test_removed_torrent_needs_attention(seedbox, settings):
@@ -170,7 +170,7 @@ async def test_removed_torrent_needs_attention(seedbox, settings):
     await scan()
 
     [job] = await _jobs(settings)
-    assert (job.status, job.error_code) == ("needs_attention", "source_removed")
+    assert (job.status, job.reason) == ("needs_attention", "source_removed")
 
 
 async def test_failed_scan_leaves_downloading_jobs_alone(seedbox, settings):
@@ -181,7 +181,7 @@ async def test_failed_scan_leaves_downloading_jobs_alone(seedbox, settings):
     await scan()
 
     [job] = await _jobs(settings)
-    assert (job.stage, job.status, job.error_code) == ("source_download", "waiting_source", None)
+    assert (job.stage, job.status, job.reason) == ("source_download", "blocked", "source_not_ready")
 
 
 async def test_cancelled_download_not_recreated(seedbox, settings, auth_client):
@@ -202,7 +202,7 @@ async def test_waiting_library_job_requeued_on_scan(seedbox, settings):
     await scan()
     async with get_session_factory(settings)() as session:
         job = (await session.execute(select(Job))).scalar_one()
-        job.stage, job.status = "check_library", "waiting_library"
+        job.stage, job.status, job.reason = "check_library", "blocked", "not_in_library"
         await session.commit()
     fake.items = [_dto(done=1000, status=SourceStatus.COMPLETED, complete=True)]
     await scan()
@@ -236,7 +236,7 @@ async def test_restart_incomplete_item_goes_back_to_downloading(seedbox, setting
 
     assert (await auth_client.post(f"/api/v1/jobs/{job.id}/restart")).status_code == 200
     [job] = await _jobs(settings)
-    assert (job.stage, job.status) == ("source_download", "waiting_source")
+    assert (job.stage, job.status) == ("source_download", "blocked")
     async with get_session_factory(settings)() as session:
         runs = (
             (
@@ -306,9 +306,14 @@ async def test_retry_or_resume_during_download_goes_back_to_waiting(
 
     r = await auth_client.post(f"/api/v1/jobs/{job.id}/{action}")
     assert r.status_code == 200
-    assert r.json()["status"] == "waiting_source"
+    assert r.json()["status"] == "blocked"
     [job] = await _jobs(settings)
-    assert (job.stage, job.status) == ("source_download", "waiting_source")
+    assert (job.stage, job.status, job.reason) == (
+        "source_download",
+        "blocked",
+        "source_not_ready",
+    )
+    assert (await auth_client.get(f"/api/v1/jobs/{job.id}")).json()["downloading"] is True
 
 
 async def test_progress_scan_skips_library(seedbox, settings, monkeypatch):
@@ -349,14 +354,14 @@ async def test_progress_scan_leaves_waiting_library_alone(seedbox, settings):
     await scan()
     async with get_session_factory(settings)() as session:
         job = (await session.execute(select(Job))).scalar_one()
-        job.stage, job.status = "check_library", "waiting_library"
+        job.stage, job.status, job.reason = "check_library", "blocked", "not_in_library"
         source_id = (await session.get_one(SourceItem, job.source_item_id)).source_id
         await session.commit()
     fake.items = [_dto(done=1000, status=SourceStatus.COMPLETED, complete=True)]
     await DiscoveryService(settings, KEY).run_discovery_for_source(source_id, progress_only=True)
 
     [job] = await _jobs(settings)
-    assert job.status == "waiting_library"
+    assert (job.status, job.reason) == ("blocked", "not_in_library")
 
 
 async def test_progress_scan_still_creates_downloading_jobs(seedbox, settings):
@@ -375,15 +380,25 @@ async def test_progress_scan_still_creates_downloading_jobs(seedbox, settings):
     assert job.stage == "source_download"
 
 
-@pytest.mark.parametrize("status", ["waiting_library", "waiting_approval", "queued", "retry_wait"])
-async def test_removed_torrent_deletes_job_parked_before_transfer(seedbox, settings, status):
+@pytest.mark.parametrize(
+    "status,reason",
+    [
+        ("blocked", "not_in_library"),
+        ("blocked", "approval"),
+        ("queued", None),
+        ("blocked", "error"),
+    ],
+)
+async def test_removed_torrent_deletes_job_parked_before_transfer(
+    seedbox, settings, status, reason
+):
     """Nothing was transferred yet, so a torrent deleted from the seedbox takes its job with it."""
     fake, scan, _ = seedbox
     fake.items = [_dto()]
     await scan()
     async with get_session_factory(settings)() as session:
         job = (await session.execute(select(Job))).scalar_one()
-        job.stage, job.status = "check_library", status
+        job.stage, job.status, job.reason = "check_library", status, reason
         await session.commit()
     fake.items = []
     await scan()
@@ -451,7 +466,7 @@ async def test_job_skipped_by_earlier_build_is_cleaned_up(seedbox, settings):
     await scan()
     async with get_session_factory(settings)() as session:
         job = (await session.execute(select(Job))).scalar_one()
-        job.stage, job.status, job.error_code = "check_library", "skipped", "source_removed"
+        job.stage, job.status, job.reason = "check_library", "skipped", "source_removed"
         job.ended_at = datetime.now(UTC)
         await session.commit()
     fake.items = []

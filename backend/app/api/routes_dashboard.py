@@ -58,7 +58,7 @@ async def get_dashboard(session: SessionDep):
     completed_7d = (
         await session.execute(
             select(func.count(Job.id)).where(
-                Job.status.in_(["completed", "completed_with_warnings"]),
+                Job.status == "completed",
                 Job.ended_at >= datetime.now(UTC) - timedelta(days=7),
             )
         )
@@ -93,9 +93,8 @@ async def get_dashboard(session: SessionDep):
             "queued": status_counts.get("queued", 0),
             "waiting": status_counts.get("waiting", 0),
             "running": status_counts.get("running", 0),
-            "retry_wait": status_counts.get("retry_wait", 0),
+            "blocked": status_counts.get("blocked", 0),
             "needs_attention": status_counts.get("needs_attention", 0),
-            "failed": status_counts.get("failed", 0),
             "completed": status_counts.get("completed", 0),
             "completed_today": completed_today,
             "completed_7d": completed_7d,

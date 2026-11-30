@@ -3,7 +3,7 @@
 Rules:
 - Delete terminal Jobs and their stage/file/event rows after completed_history_days
 - Keep Source Item inventory and Source Label configurations
-- Failed or attention Jobs are NOT silently purged under completed-job retention
+- Jobs needing attention are NOT silently purged under completed-job retention
 - Never delete Path B media by purging database history
 """
 
@@ -36,14 +36,12 @@ def _utcnow() -> datetime:
 # Terminal statuses that are safe to prune under completed-job retention
 _PRUNABLE_STATUSES = [
     "completed",
-    "completed_with_warnings",
     "skipped",
     "cancelled",
 ]
 
-# Failed/attention jobs are NOT pruned under completed-job retention
+# Jobs needing attention are NOT pruned under completed-job retention
 _PROTECTED_STATUSES = [
-    "failed",
     "needs_attention",
 ]
 
@@ -74,7 +72,7 @@ class RetentionJob:
         factory = get_session_factory(self.settings)
 
         async with factory() as session:
-            # Find prunable jobs: terminal, ended_at older than cutoff, NOT failed/attention
+            # Find prunable jobs: terminal, ended_at older than cutoff, NOT needing attention
             result = await session.execute(
                 select(Job).where(
                     and_(

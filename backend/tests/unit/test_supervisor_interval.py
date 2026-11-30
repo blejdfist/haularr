@@ -32,6 +32,7 @@ async def _source(settings, job_status: str | None) -> str:
                     config_snapshot_json={},
                     stage="source_download",
                     status=job_status,
+                    reason="source_not_ready" if job_status == "blocked" else None,
                 )
             )
         await session.commit()
@@ -66,7 +67,7 @@ async def _ticks(settings, monkeypatch, job_status, n=8):
 
 
 async def test_downloading_polls_fast_but_scans_library_on_interval(app, settings, monkeypatch):
-    ticks = await _ticks(settings, monkeypatch, "waiting_source")
+    ticks = await _ticks(settings, monkeypatch, "blocked")
     assert all(slept == 5 for _, slept in ticks)
     # Full scan at t=0 and t=30; progress-only in between.
     assert [p for p, _ in ticks] == [False, True, True, True, True, True, False, True]

@@ -10,7 +10,7 @@ from app.database.session import get_session_factory
 FETCH = {"host": "ftp.example", "port": 21, "username": "u", "password": "p", "path_mappings": []}
 
 
-async def _job(settings, status="waiting", source_name="S", error_code=None) -> tuple[str, str]:
+async def _job(settings, status="waiting", source_name="S", reason=None) -> tuple[str, str]:
     async with get_session_factory(settings)() as session:
         source = await SourceRepository(session).create(
             name=source_name, adapter_type="rtorrent", connection_config_json={}, credential_ref=""
@@ -34,7 +34,7 @@ async def _job(settings, status="waiting", source_name="S", error_code=None) -> 
             rule_id=rule.id,
             stage="transfer",
             status=status,
-            error_code=error_code,
+            reason=reason,
             worker_token="tok",
             config_snapshot_json={
                 "source_id": source.id,
@@ -53,7 +53,7 @@ async def _get(settings, job_id) -> Job:
 
 
 @pytest.mark.asyncio
-async def test_transfer_without_fetch_parks_waiting_transfer(app, settings):
+async def test_transfer_without_fetch_blocks_job(app, settings):
     from app.jobs.scheduler import JobScheduler
 
     _, job_id = await _job(settings)
@@ -61,16 +61,16 @@ async def test_transfer_without_fetch_parks_waiting_transfer(app, settings):
     await sched._run_job(job_id, "transfer", "tok")
 
     job = await _get(settings, job_id)
-    assert job.status == "waiting_transfer"
-    assert job.error_code == "not_configured"
-    assert job.error_detail == "Done on seedbox — no fetch configured"
+    assert job.status == "blocked"
+    assert job.reason == "not_configured"
+    assert job.reason_detail == "Done on seedbox — no fetch configured"
     assert job.stage == "transfer"
 
 
 @pytest.mark.asyncio
 async def test_saving_fetch_resumes_waiting_jobs(auth_client, settings):
-    a, job_a = await _job(settings, "waiting_transfer", "A", "not_configured")
-    _, job_b = await _job(settings, "waiting_transfer", "B", "not_configured")
+    a, job_a = await _job(settings, "blocked", "A", "not_configured")
+    _, job_b = await _job(settings, "blocked", "B", "not_configured")
 
     r = await auth_client.patch(f"/api/v1/sources/{a}", json={"fetch": FETCH})
     assert r.status_code == 200, r.text
@@ -80,8 +80,8 @@ async def test_saving_fetch_resumes_waiting_jobs(auth_client, settings):
     ja, jb = await _get(settings, job_a), await _get(settings, job_b)
     assert ja.status == "queued"
     assert ja.config_snapshot_json["transfer_id"] == transfer_id
-    assert ja.error_code is None
-    assert jb.status == "waiting_transfer"
+    assert ja.reason is None
+    assert (jb.status, jb.reason) == ("blocked", "not_configured")
     assert jb.config_snapshot_json["transfer_id"] is None
 
 
@@ -98,8 +98,7 @@ async def test_download_uses_fetch_saved_after_job_was_created(auth_client, sett
     await sched._run_job(job_id, "transfer", "tok")
 
     job = await _get(settings, job_id)
-    assert job.error_code != "not_configured"
-    assert job.status != "waiting_transfer"
+    assert job.reason != "not_configured"
 
 
 @pytest.mark.asyncio
@@ -161,7 +160,7 @@ async def test_stage_run_is_closed_when_handler_crashes(app, settings, monkeypat
     [run] = await _runs(settings, job_id)
     assert run.status == "failed"
     assert run.ended_at is not None
-    assert "kaput" in run.error_detail
+    assert "kaput" in run.reason_detail
 
 
 @pytest.mark.asyncio

@@ -18,7 +18,7 @@ import random
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import (
@@ -33,7 +33,9 @@ from app.database.models import (
     User,
 )
 from app.database.session import get_session_factory
+from app.domain.models import JobStatus, Reason
 from app.security import hash_password
+from app.services.jobs import make_ready
 from app.settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -51,7 +53,7 @@ STAGES = [
     "import",
     "cleanup",
 ]
-TERMINAL = {"completed", "completed_with_warnings", "cancelled", "skipped", "failed"}
+TERMINAL = {"completed", "cancelled", "skipped"}
 
 # The showcase job: walks every stage on a loop so visitors see the full flow.
 LOOP_ID = "00000000-0000-4000-8000-000000000001"
@@ -73,8 +75,8 @@ JOBS: list[tuple[str, str, str, int, str, str, dict[str, Any]]] = [
         "alpha",
         int(2.1 * GB),
         "source_download",
-        "waiting_source",
-        {"done": 0.35, "bps": 6 * MB},
+        "blocked",
+        {"done": 0.35, "bps": 6 * MB, "why": (Reason.SOURCE_NOT_READY, "")},
     ),
     (
         "Beige.The.Movie.2024.2160p.WEB-DL.DDP5.1.HDR.H265",
@@ -82,8 +84,8 @@ JOBS: list[tuple[str, str, str, int, str, str, dict[str, Any]]] = [
         "alpha",
         18 * GB,
         "source_download",
-        "waiting_source",
-        {"done": 0.08, "bps": 22 * MB},
+        "blocked",
+        {"done": 0.08, "bps": 22 * MB, "why": (Reason.SOURCE_NOT_READY, "")},
     ),
     (
         "Spreadsheet.Stories.S01.1080p.BluRay.x264",
@@ -118,8 +120,8 @@ JOBS: list[tuple[str, str, str, int, str, str, dict[str, Any]]] = [
         "alpha",
         int(1.8 * GB),
         "check_library",
-        "waiting_approval",
-        {},
+        "blocked",
+        {"why": (Reason.APPROVAL, "Waiting for you to start it")},
     ),
     (
         "Meetings.That.Could.Have.Been.Emails.S01E08.1080p.WEB.h264",
@@ -127,8 +129,11 @@ JOBS: list[tuple[str, str, str, int, str, str, dict[str, Any]]] = [
         "alpha",
         int(1.6 * GB),
         "check_library",
-        "waiting_library",
-        {"reason": "Series not found in Sonarr Demo"},
+        "blocked",
+        {
+            "reason": "Series not found in Sonarr Demo",
+            "why": (Reason.NOT_IN_LIBRARY, "Not in library yet"),
+        },
     ),
     (
         "The.Stapler.2022.1080p.WEB-DL.DDP5.1.H264",
@@ -136,10 +141,11 @@ JOBS: list[tuple[str, str, str, int, str, str, dict[str, Any]]] = [
         "alpha",
         int(5.2 * GB),
         "transfer",
-        "retry_wait",
+        "blocked",
         {
             "done": 0.71,
-            "error": ("ftp_timeout", "Timed out reading from ftp.seedbox-alpha.invalid"),
+            "retry": True,
+            "why": (Reason.ERROR, "Timed out reading from ftp.seedbox-alpha.invalid"),
         },
     ),
     (
@@ -159,8 +165,8 @@ JOBS: list[tuple[str, str, str, int, str, str, dict[str, Any]]] = [
         "import",
         "needs_attention",
         {
-            "error": (
-                "import_rejected",
+            "why": (
+                Reason.REJECTED,
                 "Sonarr rejected the file: Not an upgrade for existing episode file",
             )
         },
@@ -171,10 +177,10 @@ JOBS: list[tuple[str, str, str, int, str, str, dict[str, Any]]] = [
         "alpha",
         int(7.9 * GB),
         "verify",
-        "failed",
+        "needs_attention",
         {
-            "error": (
-                "verify_failed",
+            "why": (
+                Reason.ERROR,
                 "elevator.music.2021.1080p.bluray.x264.rar: CRC mismatch (expected 3fa9c210, got 0be14d77)",
             )
         },
@@ -185,8 +191,8 @@ JOBS: list[tuple[str, str, str, int, str, str, dict[str, Any]]] = [
         "backup",
         int(1.5 * GB),
         "transfer",
-        "waiting_transfer",
-        {},
+        "blocked",
+        {"why": (Reason.NOT_CONFIGURED, "Done on seedbox — no fetch configured")},
     ),
     (
         "Small.Talk.S01E03.1080p.WEB.h264",
@@ -203,7 +209,7 @@ JOBS: list[tuple[str, str, str, int, str, str, dict[str, Any]]] = [
         "alpha",
         int(9.1 * GB),
         "cleanup",
-        "completed_with_warnings",
+        "completed",
         {"ago": 20},
     ),
     (
@@ -213,7 +219,11 @@ JOBS: list[tuple[str, str, str, int, str, str, dict[str, Any]]] = [
         int(1.7 * GB),
         "check_library",
         "skipped",
-        {"ago": 40, "reason": "Episode already in Sonarr Demo"},
+        {
+            "ago": 40,
+            "reason": "Episode already in Sonarr Demo",
+            "why": (Reason.ALREADY_IN_LIBRARY, "Already in library"),
+        },
     ),
     (
         "Puddle.Watch.S01E01.720p.WEB.h264",
@@ -356,7 +366,8 @@ async def _seed(session: AsyncSession, master_key: bytes) -> None:
         await session.flush()
 
         ended = now - timedelta(minutes=x.get("ago", 0)) if status in TERMINAL else None
-        err_code, err_detail = x.get("error", (None, None))
+        why = x.get("why", (None, ""))
+        retry = x.get("retry", False)
         in_transfer = stage == "transfer"
         transferred = (
             int(size * x.get("done", 0))
@@ -367,17 +378,16 @@ async def _seed(session: AsyncSession, master_key: bytes) -> None:
             source_item_id=item.id,
             rule_id=r.id,
             priority=0,
-            status=status,
             stage=stage,
             config_snapshot_json=_snapshot(src, r, title),
-            attempts=2 if status == "retry_wait" else 1,
-            next_run_at=now + timedelta(minutes=2) if status == "retry_wait" else None,
+            attempts=2 if retry else 1,
             created_at=created,
             ended_at=ended,
-            error_code=err_code,
-            error_detail=err_detail,
             download_bytes_total=size if STAGES.index(stage) >= 2 else 0,
             download_bytes_done=transferred,
+        )
+        job.set_status(
+            JobStatus(status), *why, retry_at=now + timedelta(minutes=2) if retry else None
         )
         session.add(job)
         await session.flush()
@@ -391,7 +401,7 @@ async def _seed(session: AsyncSession, master_key: bytes) -> None:
                     if got == fsize
                     else ("in_progress" if got and status == "running" else "pending")
                 )
-                if STAGES.index(stage) > 3 and status != "failed":
+                if STAGES.index(stage) > 3:
                     state = "verified"
                 session.add(
                     JobFile(
@@ -417,22 +427,23 @@ async def _seed(session: AsyncSession, master_key: bytes) -> None:
             if current:
                 run_status = {
                     "running": "running",
-                    "waiting_source": "running",
-                    "retry_wait": "retry_wait",
-                    "failed": "failed",
                     "needs_attention": "needs_attention",
                     "completed": "succeeded",
-                    "completed_with_warnings": "succeeded",
                     "skipped": "skipped",
                     "cancelled": "failed",
                     "paused": "running",
                 }.get(status)
-                if run_status is None:  # queued / waiting_*: stage not started yet
+                if downloading:
+                    run_status = "running"
+                elif retry:
+                    run_status = "failed"
+                if run_status is None:  # queued / blocked: stage not started yet
                     break
             else:
                 run_status = "succeeded"
             t += timedelta(minutes=2)
-            open_run = run_status in ("running", "retry_wait")
+            open_run = run_status == "running"
+            reason, detail = why if current and not open_run else (None, "")
             session.add(
                 StageRun(
                     job_id=job.id,
@@ -440,8 +451,8 @@ async def _seed(session: AsyncSession, master_key: bytes) -> None:
                     status=run_status,
                     started_at=t,
                     ended_at=None if open_run else t + timedelta(minutes=1),
-                    error_code=err_code if current else None,
-                    error_detail=err_detail if current else None,
+                    reason=reason,
+                    reason_detail=detail or None,
                     progress_json=_progress(
                         s,
                         title,
@@ -462,15 +473,15 @@ async def _seed(session: AsyncSession, master_key: bytes) -> None:
                         message=f"Stage {s} finished",
                     )
                 )
-        if err_code:
+        if retry or status == "needs_attention":
             session.add(
                 JobEvent(
                     job_id=job.id,
                     created_at=now - timedelta(minutes=1),
-                    severity="error" if status == "failed" else "warning",
+                    severity="warning" if retry else "error",
                     kind="stage.error",
                     stage=stage,
-                    message=err_detail,
+                    message=why[1],
                 )
             )
 
@@ -491,16 +502,15 @@ async def _seed(session: AsyncSession, master_key: bytes) -> None:
     )
     session.add(item)
     await session.flush()
-    session.add(
-        Job(
-            id=LOOP_ID,
-            source_item_id=item.id,
-            rule_id=r.id,
-            status="waiting_source",
-            stage="source_download",
-            config_snapshot_json=_snapshot(alpha, r, LOOP_TITLE),
-        )
+    job = Job(
+        id=LOOP_ID,
+        source_item_id=item.id,
+        rule_id=r.id,
+        stage="source_download",
+        config_snapshot_json=_snapshot(alpha, r, LOOP_TITLE),
     )
+    make_ready(job)
+    session.add(job)
 
     for j, (title, labels, verdict) in enumerate(LOOSE_ITEMS):
         session.add(
@@ -559,7 +569,7 @@ def _progress(
             "evidence": {},
         }
     if stage == "verify":
-        bad = x.get("error")
+        bad = x.get("why")
         return {
             "files": [
                 {
@@ -587,7 +597,7 @@ async def tick(settings: Settings) -> None:
                 select(Job, StageRun)
                 .join(StageRun, StageRun.job_id == Job.id)
                 .where(
-                    Job.status.in_(("running", "waiting_source")),
+                    or_(Job.status == "running", Job.downloading),
                     Job.id != LOOP_ID,
                     StageRun.stage == Job.stage,
                     StageRun.status == "running",
@@ -672,12 +682,8 @@ async def showcase_once(settings: Settings) -> None:
         job = await s.get_one(Job, LOOP_ID)
         item = await s.get_one(SourceItem, job.source_item_id)
         item.source_status, item.completed_at = "active", None
-        job.status, job.stage, job.created_at, job.ended_at = (
-            "waiting_source",
-            "source_download",
-            _now(),
-            None,
-        )
+        job.stage, job.created_at, job.ended_at = "source_download", _now(), None
+        make_ready(job)
         job.download_bytes_done = job.download_bytes_total = 0
         s.add(JobEvent(job_id=LOOP_ID, kind="job.created", message="Job created for tag 'tv'"))
         await s.commit()
@@ -810,7 +816,8 @@ async def showcase_once(settings: Settings) -> None:
 
     async with factory() as s:
         job = await s.get_one(Job, LOOP_ID)
-        job.status, job.ended_at = "completed", _now()
+        job.set_status(JobStatus.COMPLETED)
+        job.ended_at = _now()
         s.add(JobEvent(job_id=LOOP_ID, kind="job.completed", message="Job completed"))
         await s.commit()
 
@@ -828,10 +835,11 @@ async def _play(
     async with factory() as s:
         job = await s.get_one(Job, LOOP_ID)
         if stage != "source_download":  # the seedbox download has no queue
-            job.stage, job.status = stage, "queued"
+            job.stage = stage
+            job.set_status(JobStatus.QUEUED)
             await s.commit()
             await asyncio.sleep(1 * PACE)
-            job.status = "running"
+            job.set_status(JobStatus.RUNNING)
         run = StageRun(
             job_id=LOOP_ID, stage=stage, status="running", started_at=_now(), progress_json=start
         )

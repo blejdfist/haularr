@@ -73,21 +73,11 @@ class Recovery:
                 # For download stage, check if .part files exist
                 await self._reconcile_job(session, job)
 
-                # Reset to queued for retry (or retry_wait if we want backoff)
+                # Reset to queued for retry
+                job.set_status(JobStatus.QUEUED)
+                job.worker_token = job.lease_expires_at = None
                 await session.execute(
-                    update(Job)
-                    .where(Job.id == job.id)
-                    .values(
-                        status=JobStatus.QUEUED,
-                        worker_token=None,
-                        lease_expires_at=None,
-                        updated_at=now,
-                    )
-                )
-                await session.execute(
-                    JobFile.__table__.insert().values([])  # type: ignore[attr-defined]
-                    if False
-                    else update(JobFile)
+                    update(JobFile)
                     .where(
                         and_(
                             JobFile.job_id == job.id,
@@ -109,8 +99,8 @@ class Recovery:
                 for run in active_runs.scalars().all():
                     run.status = Stage.Status.FAILED
                     run.ended_at = now
-                    run.error_code = Reason.INTERRUPTED
-                    run.error_detail = "Lease expired during execution, reclaimed by recovery"
+                    run.reason = Reason.INTERRUPTED
+                    run.reason_detail = "Lease expired during execution, reclaimed by recovery"
 
                 reclaimed += 1
 

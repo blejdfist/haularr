@@ -177,7 +177,6 @@ class DiscoverySupervisor:
 
         from app.database.models import Job, SourceItem
         from app.database.session import get_session_factory
-        from app.domain.models import JobStatus
 
         async with get_session_factory(self.settings)() as session:
             return (
@@ -186,7 +185,7 @@ class DiscoverySupervisor:
                     .join(SourceItem, Job.source_item_id == SourceItem.id)
                     .where(
                         SourceItem.source_id == source_id,
-                        Job.status == JobStatus.WAITING_SOURCE,
+                        Job.downloading,
                     )
                     .limit(1)
                 )
