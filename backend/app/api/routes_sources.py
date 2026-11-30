@@ -66,7 +66,7 @@ class FetchTest(FetchConfig):
 
 class SourceCreate(BaseModel):
     name: str
-    adapter_type: str  # "rtorrent"
+    adapter_type: str  # "rtorrent" or "deluge"
 
     # Non-secret: host/url, port, username, TLS settings
     connection_config: dict[str, Any] = {}

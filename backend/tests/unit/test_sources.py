@@ -264,19 +264,6 @@ async def test_label_references_same_library(auth_client):
     assert r.json()["library_instance_id"] == library_id
 
 
-def test_create_source_adapter_rejects_deluge():
-    from app.adapters.sources import create_source_adapter
-
-    with pytest.raises(ValueError, match="Unknown source adapter type"):
-        create_source_adapter("s1", "deluge", {})
-
-
-def test_adapter_type_has_no_deluge():
-    from app.domain.models import AdapterType
-
-    assert "deluge" not in set(AdapterType)
-
-
 @pytest.mark.asyncio
 async def test_label_can_be_renamed(auth_client):
     sid = (

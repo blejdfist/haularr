@@ -14,7 +14,10 @@ Haularr is a download orchestrator for self-hosted media automation. It connects
 
 ## Supported sources
 
-- **[rTorrent](https://github.com/rakshasa/rtorrent)**: Discover and track downloads across one or more instances, with FTP/FTPS transfers to local storage.
+- **[rTorrent](https://github.com/rakshasa/rtorrent)**: Discover and track downloads across one or more instances.
+- **[Deluge](https://deluge-torrent.org/)**: The same, through the Deluge web UI.
+
+Files are transferred to local storage over FTPS (explicit TLS) or SFTP.
 
 ## Supported libraries
 

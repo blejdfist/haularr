@@ -104,6 +104,7 @@ class OnboardingState(StrEnum):
 
 class AdapterType(StrEnum):
     RTORRENT = "rtorrent"
+    DELUGE = "deluge"
     FTPS = "ftps"
     SFTP = "sftp"
     SONARR = "sonarr"
