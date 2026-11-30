@@ -7,7 +7,6 @@
     ['max_concurrent_download_jobs', 'Max concurrent download jobs'],
     ['max_concurrent_background_tasks', 'Background tasks'],
     ['max_concurrent_simple_tasks', 'Simple tasks'],
-    ['max_concurrent_import_jobs', 'Max concurrent import jobs'],
     ['completed_history_days', 'Completed history (days)'],
     ['discovery_interval_seconds', 'Discovery interval (seconds)'],
     ['retry_limit', 'Retry limit'],

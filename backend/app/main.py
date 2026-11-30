@@ -188,7 +188,6 @@ async def _load_persisted_settings(settings: Settings) -> None:
         "max_concurrent_download_jobs",
         "max_concurrent_background_tasks",
         "max_concurrent_simple_tasks",
-        "max_concurrent_import_jobs",
         "completed_history_days",
         "discovery_interval_seconds",
         "retry_limit",

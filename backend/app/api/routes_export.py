@@ -51,7 +51,6 @@ async def export_config(request: Request, session: SessionDep):
             "max_concurrent_download_jobs": settings.max_concurrent_download_jobs,
             "max_concurrent_background_tasks": settings.max_concurrent_background_tasks,
             "max_concurrent_simple_tasks": settings.max_concurrent_simple_tasks,
-            "max_concurrent_import_jobs": settings.max_concurrent_import_jobs,
             "completed_history_days": settings.completed_history_days,
             "discovery_interval_seconds": settings.discovery_interval_seconds,
             "retry_limit": settings.retry_limit,

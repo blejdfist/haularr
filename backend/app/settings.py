@@ -50,7 +50,6 @@ class Settings(BaseSettings):
     max_concurrent_download_jobs: int = 3
     max_concurrent_background_tasks: int = 2
     max_concurrent_simple_tasks: int = 8
-    max_concurrent_import_jobs: int = 2
     completed_history_days: int = 14
     discovery_interval_seconds: int = 30
     retry_limit: int = 5
