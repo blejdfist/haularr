@@ -48,7 +48,7 @@ async def classify_item(
 
     # If source not completed, mark and exit
     if item.source_status not in ("completed", "stopped"):
-        status = EligibilityStatus.WAITING_SOURCE_COMPLETION.value
+        status = EligibilityStatus.WAITING_SOURCE_COMPLETION
         await _persist_check(session, item.id, rule.id, status, "Source not completed")
         await item_repo.update(item.id, last_eligibility=status, eligible_rule_id=rule.id)
         await session.flush()
@@ -56,7 +56,7 @@ async def classify_item(
 
     # No library adapter → download_needed
     if not library:
-        status = EligibilityStatus.DOWNLOAD_NEEDED.value
+        status = EligibilityStatus.DOWNLOAD_NEEDED
         await _persist_check(session, item.id, rule.id, status, "No library configured")
         await item_repo.update(item.id, last_eligibility=status, eligible_rule_id=rule.id)
         await session.flush()
@@ -68,7 +68,7 @@ async def classify_item(
         try:
             api_key = decrypt_secret(api_key[4:], master_key)
         except Exception:
-            status = EligibilityStatus.WAITING_LIBRARY.value
+            status = EligibilityStatus.WAITING_LIBRARY
             await _persist_check(session, item.id, rule.id, status, "Could not decrypt API key")
             await item_repo.update(item.id, last_eligibility=status)
             await session.flush()
@@ -83,7 +83,7 @@ async def classify_item(
             library.options_json,
         )
     except Exception as exc:
-        status = EligibilityStatus.WAITING_LIBRARY.value
+        status = EligibilityStatus.WAITING_LIBRARY
         await _persist_check(session, item.id, rule.id, status, f"Adapter creation failed: {exc}")
         await item_repo.update(item.id, last_eligibility=status)
         await session.flush()
@@ -94,14 +94,14 @@ async def classify_item(
     try:
         match = await adapter.parse(item.title)
     except Exception as exc:
-        status = EligibilityStatus.NEEDS_REVIEW.value
+        status = EligibilityStatus.NEEDS_REVIEW
         await _persist_check(session, item.id, rule.id, status, f"Parse failed: {exc}")
         await item_repo.update(item.id, last_eligibility=status)
         await session.flush()
         return status
 
     if match.media_type == MediaType.UNKNOWN and "error" in (match.parse_data or {}):
-        status = EligibilityStatus.WAITING_LIBRARY.value
+        status = EligibilityStatus.WAITING_LIBRARY
         await _persist_check(
             session, item.id, rule.id, status, f"Library unreachable: {match.parse_data['error']}"
         )
@@ -111,7 +111,7 @@ async def classify_item(
 
     # Ambiguous parse → needs_review
     if match.ambiguous:
-        status = EligibilityStatus.NEEDS_REVIEW.value
+        status = EligibilityStatus.NEEDS_REVIEW
         await _persist_check(
             session,
             item.id,
@@ -127,7 +127,7 @@ async def classify_item(
 
     # Not matched to a registered entity → not_registered
     if match.catalog_id is None:
-        status = EligibilityStatus.NOT_REGISTERED.value
+        status = EligibilityStatus.NOT_REGISTERED
         await _persist_check(
             session,
             item.id,
@@ -145,14 +145,14 @@ async def classify_item(
     try:
         inventory = await adapter.inspect_library(match)
     except Exception as exc:
-        status = EligibilityStatus.WAITING_LIBRARY.value
+        status = EligibilityStatus.WAITING_LIBRARY
         await _persist_check(session, item.id, rule.id, status, f"Library inspect failed: {exc}")
         await item_repo.update(item.id, last_eligibility=status)
         await session.flush()
         return status
 
     if not inventory.registered:
-        status = EligibilityStatus.NOT_REGISTERED.value
+        status = EligibilityStatus.NOT_REGISTERED
         await _persist_check(
             session,
             item.id,
@@ -168,22 +168,20 @@ async def classify_item(
     # Determine eligibility based on inventory
     if match.media_type == MediaType.MOVIE:
         status = (
-            EligibilityStatus.ALREADY_AVAILABLE.value
-            if inventory.has_file
-            else EligibilityStatus.MISSING.value
+            EligibilityStatus.ALREADY_AVAILABLE if inventory.has_file else EligibilityStatus.MISSING
         )
     else:
         # Series
         missing = inventory.missing_episode_ids
         if not match.episode_ids:
-            status = EligibilityStatus.NEEDS_REVIEW.value
+            status = EligibilityStatus.NEEDS_REVIEW
         elif missing:
             if len(missing) < len(match.episode_ids) and match.episode_ids:
-                status = EligibilityStatus.PARTIALLY_MISSING.value
+                status = EligibilityStatus.PARTIALLY_MISSING
             else:
-                status = EligibilityStatus.MISSING.value
+                status = EligibilityStatus.MISSING
         else:
-            status = EligibilityStatus.ALREADY_AVAILABLE.value
+            status = EligibilityStatus.ALREADY_AVAILABLE
 
     await _persist_match(session, item.id, library.id, match)
     await _persist_check(
@@ -213,7 +211,7 @@ async def _persist_match(
     await item_repo.save_media_match(
         source_item_id=source_item_id,
         library_instance_id=library_instance_id,
-        media_type=match.media_type.value,
+        media_type=match.media_type,
         catalog_id=match.catalog_id,
         episode_ids_json=match.episode_ids,
         parse_json=match.parse_data,

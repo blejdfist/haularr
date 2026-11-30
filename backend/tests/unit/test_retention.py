@@ -59,8 +59,8 @@ async def test_retention_prunes_old_completed_jobs(app, settings):
             source_item_id=item.id,
             rule_id=rule.id,
             config_snapshot_json={},
-            status=JobStatus.COMPLETED.value,
-            stage=JobStage.CLEANUP.value,
+            status=JobStatus.COMPLETED,
+            stage=JobStage.CLEANUP,
             ended_at=old_time,
         )
         await job_repo.add_event(
@@ -121,8 +121,8 @@ async def test_retention_preserves_failed_jobs(app, settings):
             source_item_id=item.id,
             rule_id=rule.id,
             config_snapshot_json={},
-            status=JobStatus.FAILED.value,
-            stage=JobStage.TRANSFER.value,
+            status=JobStatus.FAILED,
+            stage=JobStage.TRANSFER,
             ended_at=old_time,
         )
         await session.commit()
@@ -176,8 +176,8 @@ async def test_retention_preserves_needs_attention_jobs(app, settings):
             source_item_id=item.id,
             rule_id=rule.id,
             config_snapshot_json={},
-            status=JobStatus.NEEDS_ATTENTION.value,
-            stage=JobStage.IMPORT.value,
+            status=JobStatus.NEEDS_ATTENTION,
+            stage=JobStage.IMPORT,
             ended_at=old_time,
         )
         await session.commit()
@@ -230,8 +230,8 @@ async def test_retention_preserves_recent_completed(app, settings):
             source_item_id=item.id,
             rule_id=rule.id,
             config_snapshot_json={},
-            status=JobStatus.COMPLETED.value,
-            stage=JobStage.CLEANUP.value,
+            status=JobStatus.COMPLETED,
+            stage=JobStage.CLEANUP,
             ended_at=recent_time,
         )
         await session.commit()
@@ -284,8 +284,8 @@ async def test_retention_preserves_source_items(app, settings):
             source_item_id=item.id,
             rule_id=rule.id,
             config_snapshot_json={},
-            status=JobStatus.COMPLETED.value,
-            stage=JobStage.CLEANUP.value,
+            status=JobStatus.COMPLETED,
+            stage=JobStage.CLEANUP,
             ended_at=old_time,
         )
         await session.commit()

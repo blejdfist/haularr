@@ -274,7 +274,7 @@ def test_create_source_adapter_rejects_deluge():
 def test_adapter_type_has_no_deluge():
     from app.domain.models import AdapterType
 
-    assert "deluge" not in {a.value for a in AdapterType}
+    assert "deluge" not in set(AdapterType)
 
 
 @pytest.mark.asyncio

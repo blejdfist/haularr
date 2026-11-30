@@ -25,9 +25,9 @@ from app.services import classification
 # Library verdicts that stop the job here: (error_code, detail). The scheduler turns the
 # first two into a waiting status / skipped (see scheduler._PARKED).
 _LIBRARY_VERDICTS = {
-    EligibilityStatus.NOT_REGISTERED.value: ("not_registered", "Not in library yet"),
-    EligibilityStatus.ALREADY_AVAILABLE.value: ("already_available", "Already in library"),
-    EligibilityStatus.NEEDS_REVIEW.value: ("needs_review", "Library needs review"),
+    EligibilityStatus.NOT_REGISTERED: ("not_registered", "Not in library yet"),
+    EligibilityStatus.ALREADY_AVAILABLE: ("already_available", "Already in library"),
+    EligibilityStatus.NEEDS_REVIEW: ("needs_review", "Library needs review"),
 }
 
 
@@ -132,7 +132,7 @@ class CheckLibraryStage(Stage):
         )
 
     def verdict(self, check: LibraryCheck) -> StageResult:
-        if check.eligibility == EligibilityStatus.WAITING_LIBRARY.value:
+        if check.eligibility == EligibilityStatus.WAITING_LIBRARY:
             return StageResult(
                 StageRunStatus.FAILED, "library_unreachable", "Library unreachable", True
             )

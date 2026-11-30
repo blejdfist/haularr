@@ -178,7 +178,7 @@ async def restart_job(job_id: str, session: SessionDep):
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     item = await session.get(SourceItem, job.source_item_id)
-    stage, status = initial_position(item) if item else (JobStage.CHECK_LIBRARY.value, "queued")
+    stage, status = initial_position(item) if item else (JobStage.CHECK_LIBRARY, "queued")
     await repo.update(
         job_id,
         stage=stage,
@@ -201,7 +201,7 @@ async def restart_job(job_id: str, session: SessionDep):
         .where(StageRun.job_id == job_id, StageRun.status == "running")
         .values(status="failed", error_code="restarted", error_detail="Job restarted by user")
     )
-    if stage == JobStage.SOURCE_DOWNLOAD.value:
+    if stage == JobStage.SOURCE_DOWNLOAD:
         await start_download_run(session, job_id)
     await repo.add_event(
         job_id=job_id,

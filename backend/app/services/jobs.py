@@ -31,9 +31,9 @@ def _utcnow() -> datetime:
 
 def item_complete(item: SourceItem) -> bool:
     """Done on the seedbox. rTorrent reports a paused, unfinished torrent as stopped too."""
-    if item.source_status == SourceStatus.COMPLETED.value:
+    if item.source_status == SourceStatus.COMPLETED:
         return True
-    return item.source_status == SourceStatus.STOPPED.value and bool(
+    return item.source_status == SourceStatus.STOPPED and bool(
         (item.remote_metadata_json or {}).get("complete", True)
     )
 
@@ -41,8 +41,8 @@ def item_complete(item: SourceItem) -> bool:
 def initial_position(item: SourceItem) -> tuple[str, str]:
     """(stage, status) a new or restarted job starts at."""
     if item_complete(item):
-        return JobStage.CHECK_LIBRARY.value, JobStatus.QUEUED.value
-    return JobStage.SOURCE_DOWNLOAD.value, JobStatus.WAITING_SOURCE.value
+        return JobStage.CHECK_LIBRARY, JobStatus.QUEUED
+    return JobStage.SOURCE_DOWNLOAD, JobStatus.WAITING_SOURCE
 
 
 async def start_download_run(session: AsyncSession, job_id: str) -> None:
@@ -50,7 +50,7 @@ async def start_download_run(session: AsyncSession, job_id: str) -> None:
     session.add(
         StageRun(
             job_id=job_id,
-            stage=JobStage.SOURCE_DOWNLOAD.value,
+            stage=JobStage.SOURCE_DOWNLOAD,
             attempt=1,
             status="running",
             started_at=_utcnow(),
@@ -96,7 +96,7 @@ async def create_job(
         status=status,
         stage=stage,
     )
-    if stage == JobStage.SOURCE_DOWNLOAD.value:
+    if stage == JobStage.SOURCE_DOWNLOAD:
         await start_download_run(session, job.id)
     await job_repo.add_event(
         job_id=job.id,
@@ -116,7 +116,7 @@ async def update_download(
     run = (
         await session.execute(
             select(StageRun)
-            .where(StageRun.job_id == job.id, StageRun.stage == JobStage.SOURCE_DOWNLOAD.value)
+            .where(StageRun.job_id == job.id, StageRun.stage == JobStage.SOURCE_DOWNLOAD)
             .order_by(StageRun.started_at.desc())
             .limit(1)
         )
@@ -142,13 +142,13 @@ async def update_download(
     if item_complete(item):
         run.status = "succeeded"
         run.ended_at = _utcnow()
-        job.stage = JobStage.CHECK_LIBRARY.value
-        job.status = JobStatus.QUEUED.value
+        job.stage = JobStage.CHECK_LIBRARY
+        job.status = JobStatus.QUEUED
         await JobRepository(session).add_event(
             job_id=job.id,
             severity="info",
             kind="stage.completed",
-            stage=JobStage.SOURCE_DOWNLOAD.value,
+            stage=JobStage.SOURCE_DOWNLOAD,
             message="Download on the seedbox finished",
         )
     await session.flush()

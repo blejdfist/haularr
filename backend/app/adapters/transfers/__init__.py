@@ -15,7 +15,7 @@ def create_transfer_adapter(
     config: dict[str, Any],
 ) -> TransferAdapter:
     """Factory to create a Transfer Adapter from config."""
-    if adapter_type == AdapterType.FTPS.value:
+    if adapter_type == AdapterType.FTPS:
         return FTPSAdapter(
             transfer_id=transfer_id,
             host=config.get("host", ""),

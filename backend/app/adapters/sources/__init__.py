@@ -15,7 +15,7 @@ def create_source_adapter(
     config: dict[str, Any],
 ) -> SourceAdapter:
     """Factory to create a Source Adapter from config."""
-    if adapter_type == AdapterType.RTORRENT.value:
+    if adapter_type == AdapterType.RTORRENT:
         return RtorrentAdapter.from_config(source_id, config)
     else:
         raise ValueError(f"Unknown source adapter type: {adapter_type}")

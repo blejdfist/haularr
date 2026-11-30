@@ -67,9 +67,9 @@ class JobRunner:
                 .where(
                     Job.id == self.job_id,
                     Job.worker_token == self.worker_token,
-                    Job.status == JobStatus.WAITING.value,
+                    Job.status == JobStatus.WAITING,
                 )
-                .values(status=JobStatus.RUNNING.value, updated_at=_utcnow())
+                .values(status=JobStatus.RUNNING, updated_at=_utcnow())
                 .returning(Job.id)
             )
             if started is None:
@@ -83,7 +83,7 @@ class JobRunner:
                 job_id=self.job_id,
                 stage=self.stage,
                 attempt=job.attempts + 1,
-                status=StageRunStatus.RUNNING.value,
+                status=StageRunStatus.RUNNING,
                 started_at=_utcnow(),
             )
             await session.commit()
@@ -91,7 +91,7 @@ class JobRunner:
         try:
             result = await stage_class(self.settings, job, stage_run.id).run()
             await self._close_run(
-                stage_run.id, result.status.value, result.error_code, result.error_detail
+                stage_run.id, result.status, result.error_code, result.error_detail
             )
             return result
         except asyncio.CancelledError:
@@ -99,7 +99,7 @@ class JobRunner:
             raise
         except Exception as exc:
             await self._close_run(
-                stage_run.id, StageRunStatus.FAILED.value, "unexpected_error", repr(exc)
+                stage_run.id, StageRunStatus.FAILED, "unexpected_error", repr(exc)
             )
             raise
 

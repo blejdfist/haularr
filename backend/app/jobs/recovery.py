@@ -48,9 +48,9 @@ class Recovery:
                 select(Job).where(
                     and_(
                         or_(
-                            Job.status == JobStatus.WAITING.value,
+                            Job.status == JobStatus.WAITING,
                             and_(
-                                Job.status == JobStatus.RUNNING.value,
+                                Job.status == JobStatus.RUNNING,
                                 Job.lease_expires_at <= now,
                             ),
                         ),
@@ -77,7 +77,7 @@ class Recovery:
                     update(Job)
                     .where(Job.id == job.id)
                     .values(
-                        status=JobStatus.QUEUED.value,
+                        status=JobStatus.QUEUED,
                         worker_token=None,
                         lease_expires_at=None,
                         updated_at=now,
@@ -90,10 +90,10 @@ class Recovery:
                     .where(
                         and_(
                             JobFile.job_id == job.id,
-                            JobFile.transfer_status == TransferStatus.IN_PROGRESS.value,
+                            JobFile.transfer_status == TransferStatus.IN_PROGRESS,
                         )
                     )
-                    .values(transfer_status=TransferStatus.PENDING.value)
+                    .values(transfer_status=TransferStatus.PENDING)
                 )
 
                 # Mark active stage_run as failed (interrupted)
@@ -101,12 +101,12 @@ class Recovery:
                     select(StageRun).where(
                         and_(
                             StageRun.job_id == job.id,
-                            StageRun.status == StageRunStatus.RUNNING.value,
+                            StageRun.status == StageRunStatus.RUNNING,
                         )
                     )
                 )
                 for run in active_runs.scalars().all():
-                    run.status = StageRunStatus.FAILED.value
+                    run.status = StageRunStatus.FAILED
                     run.ended_at = now
                     run.error_code = "lease_expired"
                     run.error_detail = "Lease expired during execution, reclaimed by recovery"

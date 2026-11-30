@@ -83,8 +83,8 @@ async def test_lease_expiry_and_recovery(app, settings):
             source_item_id=item.id,
             rule_id=rule.id,
             config_snapshot_json={},
-            status=JobStatus.RUNNING.value,
-            stage=JobStage.TRANSFER.value,
+            status=JobStatus.RUNNING,
+            stage=JobStage.TRANSFER,
             worker_token="old-token",
             lease_expires_at=past_time,
         )
@@ -100,7 +100,7 @@ async def test_lease_expiry_and_recovery(app, settings):
     async with factory() as session:
         result = await session.execute(select(Job).where(Job.id == job_id))
         job = result.scalar_one()
-        assert job.status == JobStatus.QUEUED.value
+        assert job.status == JobStatus.QUEUED
         assert job.worker_token is None
         assert job.lease_expires_at is None
 
@@ -110,7 +110,7 @@ async def test_stage_ordering(app):
     """Stage ordering follows the spec: source_download → check_library → ... → cleanup."""
     from app.jobs.pipeline import PIPELINE, next_stage
 
-    assert [s.value for s in PIPELINE] == [
+    assert list(PIPELINE) == [
         "source_download",
         "check_library",
         "transfer",
@@ -168,8 +168,8 @@ async def test_job_claim_atomicity(app, settings):
             source_item_id=item.id,
             rule_id=rule.id,
             config_snapshot_json={},
-            status=JobStatus.QUEUED.value,
-            stage=JobStage.CHECK_LIBRARY.value,
+            status=JobStatus.QUEUED,
+            stage=JobStage.CHECK_LIBRARY,
         )
         await session.commit()
 
@@ -181,11 +181,11 @@ async def test_job_claim_atomicity(app, settings):
 
     async with factory() as session:
         repo = JobRepository(session)
-        claimed1 = await repo.claim_next([JobStage.CHECK_LIBRARY.value], token1, lease_until, now)
+        claimed1 = await repo.claim_next([JobStage.CHECK_LIBRARY], token1, lease_until, now)
 
     async with factory() as session:
         repo = JobRepository(session)
-        claimed2 = await repo.claim_next([JobStage.CHECK_LIBRARY.value], token2, lease_until, now)
+        claimed2 = await repo.claim_next([JobStage.CHECK_LIBRARY], token2, lease_until, now)
 
     # First claim succeeds, second gets nothing
     assert claimed1 is not None
@@ -233,8 +233,8 @@ async def test_duplicate_active_job_blocked(app, settings):
             source_item_id=item.id,
             rule_id=rule.id,
             config_snapshot_json={},
-            status=JobStatus.QUEUED.value,
-            stage=JobStage.CHECK_LIBRARY.value,
+            status=JobStatus.QUEUED,
+            stage=JobStage.CHECK_LIBRARY,
         )
         await session.commit()
 

@@ -41,16 +41,16 @@ logger = logging.getLogger(__name__)
 
 # Statuses that allow auto-queueing after onboarding
 _AUTO_QUEUE_STATUSES = {
-    EligibilityStatus.MISSING.value,
-    EligibilityStatus.PARTIALLY_MISSING.value,
-    EligibilityStatus.DOWNLOAD_NEEDED.value,
+    EligibilityStatus.MISSING,
+    EligibilityStatus.PARTIALLY_MISSING,
+    EligibilityStatus.DOWNLOAD_NEEDED,
 }
 
 # Verdicts that only change when the library changes; rechecked on a slow cadence.
 # not_registered is left out: adding the series is the usual fix, so pick it up next scan.
 _SETTLED_STATUSES = {
-    EligibilityStatus.ALREADY_AVAILABLE.value,
-    EligibilityStatus.NEEDS_REVIEW.value,
+    EligibilityStatus.ALREADY_AVAILABLE,
+    EligibilityStatus.NEEDS_REVIEW,
 }
 _RECHECK_AFTER = timedelta(hours=6)
 
@@ -149,7 +149,7 @@ class DiscoveryService:
         counts["discovered"] = len(items_dto)
 
         # Determine if this is first scan (for onboarding tracking)
-        is_first_scan = onboarding_state == OnboardingState.PENDING.value
+        is_first_scan = onboarding_state == OnboardingState.PENDING
         newly_seen_ids = set()
 
         # Process each item in its own short transaction
@@ -182,7 +182,7 @@ class DiscoveryService:
 
             if is_first_scan and len(items_dto) > 0:
                 # First scan done — transition to awaiting_review
-                update_kwargs["onboarding_state"] = OnboardingState.AWAITING_REVIEW.value
+                update_kwargs["onboarding_state"] = OnboardingState.AWAITING_REVIEW
                 update_kwargs["initial_scan_at"] = _utcnow()
                 logger.info(
                     "Source %s first scan complete (%d items) — awaiting admin review",
@@ -191,7 +191,7 @@ class DiscoveryService:
                 )
             elif is_first_scan:
                 # First scan, no items
-                update_kwargs["onboarding_state"] = OnboardingState.AWAITING_REVIEW.value
+                update_kwargs["onboarding_state"] = OnboardingState.AWAITING_REVIEW
                 update_kwargs["initial_scan_at"] = _utcnow()
 
             await source_repo.update(source_id_copy, **update_kwargs)
@@ -217,7 +217,7 @@ class DiscoveryService:
         """
         from app.jobs.retention import delete_jobs
 
-        early = (JobStage.SOURCE_DOWNLOAD.value, JobStage.CHECK_LIBRARY.value)
+        early = (JobStage.SOURCE_DOWNLOAD, JobStage.CHECK_LIBRARY)
         async with get_session_factory(self.settings)() as session:
             rows = (
                 await session.execute(
@@ -228,9 +228,9 @@ class DiscoveryService:
                         Job.stage.in_(early),
                         Job.status.not_in(
                             (
-                                JobStatus.WAITING.value,
-                                JobStatus.RUNNING.value,
-                                JobStatus.NEEDS_ATTENTION.value,
+                                JobStatus.WAITING,
+                                JobStatus.RUNNING,
+                                JobStatus.NEEDS_ATTENTION,
                             )
                         ),
                         # Open jobs, plus ones an earlier build ended as skipped for this reason.
@@ -243,8 +243,8 @@ class DiscoveryService:
             for job, remote_id in rows:
                 if remote_id in listed:
                     continue
-                if job.stage == JobStage.SOURCE_DOWNLOAD.value and job.ended_at is None:
-                    job.status = JobStatus.NEEDS_ATTENTION.value
+                if job.stage == JobStage.SOURCE_DOWNLOAD and job.ended_at is None:
+                    job.status = JobStatus.NEEDS_ATTENTION
                     job.error_code = "source_removed"
                     job.error_detail = "Removed from seedbox before it finished"
                     await repo.add_event(
@@ -309,7 +309,7 @@ class DiscoveryService:
                 remote_id=item_dto.remote_id,
                 title=item_dto.name,
                 labels_json=item_dto.labels,
-                source_status=item_dto.status.value,
+                source_status=item_dto.status,
                 remote_path=item_dto.remote_base_path,
                 size_bytes=item_dto.total_bytes,
                 completed_at=item_dto.completed_at,
@@ -329,16 +329,14 @@ class DiscoveryService:
 
             if not matched_rule:
                 # No rule → unrouted
-                if item.last_eligibility != EligibilityStatus.UNROUTED.value:
-                    await item_repo.update(
-                        item.id, last_eligibility=EligibilityStatus.UNROUTED.value
-                    )
+                if item.last_eligibility != EligibilityStatus.UNROUTED:
+                    await item_repo.update(item.id, last_eligibility=EligibilityStatus.UNROUTED)
                 await session.commit()
                 return
 
             # A job owns the item from here on: discovery only feeds it (see services/jobs.py)
             active = await job_repo.get_active_for_item(item.id)
-            if active and active.stage == JobStage.SOURCE_DOWNLOAD.value:
+            if active and active.stage == JobStage.SOURCE_DOWNLOAD:
                 try:
                     files = await adapter.get_files(item.remote_id)
                 except Exception as exc:
@@ -347,8 +345,8 @@ class DiscoveryService:
                 await update_download(session, active, item, files)
                 await session.commit()
                 return
-            if active and active.status == JobStatus.WAITING_LIBRARY.value and not progress_only:
-                active.status = JobStatus.QUEUED.value  # ask the library again
+            if active and active.status == JobStatus.WAITING_LIBRARY and not progress_only:
+                active.status = JobStatus.QUEUED  # ask the library again
                 await session.commit()
                 return
 

@@ -227,8 +227,8 @@ class TransferStage(Stage):
                     row = JobFile(job_id=self.job.id, remote_relpath=file.relative_path)
                     session.add(row)
                     rows[file.relative_path] = row
-                if row.transfer_status != TransferStatus.COMPLETED.value:
-                    row.transfer_status = TransferStatus.PENDING.value
+                if row.transfer_status != TransferStatus.COMPLETED:
+                    row.transfer_status = TransferStatus.PENDING
                     row.bytes_received = 0
                 row.size_bytes = file.size_bytes
             await session.flush()
@@ -271,7 +271,7 @@ class TransferStage(Stage):
         file_id = self.file_ids[file.relative_path]
         await self.set_file(
             file_id,
-            transfer_status=TransferStatus.IN_PROGRESS.value,
+            transfer_status=TransferStatus.IN_PROGRESS,
             bytes_received=resume_offset,
         )
 
@@ -292,11 +292,11 @@ class TransferStage(Stage):
                 .watch(on_progress, every=2)
             )
         except Exception:
-            await self.set_file(file_id, transfer_status=TransferStatus.FAILED.value)
+            await self.set_file(file_id, transfer_status=TransferStatus.FAILED)
             raise
 
         if not result.success:
-            await self.set_file(file_id, transfer_status=TransferStatus.FAILED.value)
+            await self.set_file(file_id, transfer_status=TransferStatus.FAILED)
             return StageResult(
                 StageRunStatus.FAILED,
                 "transfer_failed",
@@ -321,7 +321,7 @@ class TransferStage(Stage):
             )
             await self.set_file(
                 self.file_ids[file.relative_path],
-                transfer_status=TransferStatus.FAILED.value,
+                transfer_status=TransferStatus.FAILED,
             )
             return StageResult(
                 StageRunStatus.FAILED,
@@ -345,7 +345,7 @@ class TransferStage(Stage):
             job_file.size_bytes = file.size_bytes
             job_file.local_relpath = local_rel  # relative to the in-progress folder
             job_file.bytes_received = file.size_bytes
-            job_file.transfer_status = TransferStatus.COMPLETED.value
+            job_file.transfer_status = TransferStatus.COMPLETED
             job_file.verified_at = datetime.now(UTC)
             await JobRepository(session).update(self.job.id, download_bytes_done=self.bytes_done)
             await session.commit()

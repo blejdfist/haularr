@@ -142,7 +142,7 @@ async def test_stage_run_is_closed_with_result(app, settings, monkeypatch):
     _, job_id = await _job(settings)
     result = await JobRunner(settings, job_id, "cleanup", "tok").execute()
     [run] = await _runs(settings, job_id)
-    assert result and run.status == result.status.value == "succeeded"
+    assert result and run.status == result.status == "succeeded"
     assert run.ended_at is not None
 
 

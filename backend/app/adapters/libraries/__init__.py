@@ -21,7 +21,7 @@ def create_library_adapter(
     config = config or {}
     tls_verify = config.get("tls_verify", True)
 
-    if adapter_type == AdapterType.SONARR.value:
+    if adapter_type == AdapterType.SONARR:
         return SonarrAdapter(
             library_id=library_id,
             base_url=base_url,
@@ -29,7 +29,7 @@ def create_library_adapter(
             tls_verify=tls_verify,
             import_mode=config.get("import_mode", "Copy"),
         )
-    elif adapter_type == AdapterType.RADARR.value:
+    elif adapter_type == AdapterType.RADARR:
         return RadarrAdapter(
             library_id=library_id,
             base_url=base_url,

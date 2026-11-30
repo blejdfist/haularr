@@ -7,7 +7,7 @@ payload dependencies. Adapters translate to/from these.
 from __future__ import annotations
 
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -17,14 +17,14 @@ from pydantic import BaseModel, Field
 # ---------------------------------------------------------------------------
 
 
-class SourceStatus(str, Enum):
+class SourceStatus(StrEnum):
     ACTIVE = "active"
     COMPLETED = "completed"
     STOPPED = "stopped"
     ERROR = "error"
 
 
-class EligibilityStatus(str, Enum):
+class EligibilityStatus(StrEnum):
     UNKNOWN = "unknown"
     UNROUTED = "unrouted"
     WAITING_SOURCE_COMPLETION = "waiting_source_completion"
@@ -39,7 +39,7 @@ class EligibilityStatus(str, Enum):
     DOWNLOAD_NEEDED = "download_needed"
 
 
-class JobStatus(str, Enum):
+class JobStatus(StrEnum):
     QUEUED = "queued"
     WAITING = "waiting"  # claimed; waits for a task slot
     RUNNING = "running"
@@ -58,7 +58,7 @@ class JobStatus(str, Enum):
     SKIPPED = "skipped"
 
 
-class JobStage(str, Enum):
+class JobStage(StrEnum):
     SOURCE_DOWNLOAD = "source_download"
     CHECK_LIBRARY = "check_library"
     TRANSFER = "transfer"
@@ -70,7 +70,7 @@ class JobStage(str, Enum):
     CLEANUP = "cleanup"
 
 
-class StageRunStatus(str, Enum):
+class StageRunStatus(StrEnum):
     QUEUED = "queued"
     RUNNING = "running"
     SUCCEEDED = "succeeded"
@@ -80,13 +80,13 @@ class StageRunStatus(str, Enum):
     NEEDS_ATTENTION = "needs_attention"
 
 
-class MediaType(str, Enum):
+class MediaType(StrEnum):
     SERIES = "series"
     MOVIE = "movie"
     UNKNOWN = "unknown"
 
 
-class TransferStatus(str, Enum):
+class TransferStatus(StrEnum):
     PENDING = "pending"
     IN_PROGRESS = "in_progress"
     COMPLETED = "completed"
@@ -94,14 +94,14 @@ class TransferStatus(str, Enum):
     VERIFIED = "verified"
 
 
-class OnboardingState(str, Enum):
+class OnboardingState(StrEnum):
     PENDING = "pending"  # Initial scan not yet done
     SCANNING = "scanning"  # Currently scanning
     AWAITING_REVIEW = "awaiting_review"  # Scan done; admin must acknowledge
     COMPLETED = "completed"  # Admin acknowledged; auto-processing enabled
 
 
-class AdapterType(str, Enum):
+class AdapterType(StrEnum):
     RTORRENT = "rtorrent"
     FTPS = "ftps"
     SONARR = "sonarr"
@@ -193,7 +193,7 @@ class LibraryInventory(BaseModel):
     existing_quality: str | None = None
 
 
-class EligibilityDecision(str, Enum):
+class EligibilityDecision(StrEnum):
     ACCEPTED = "accepted"
     REJECTED = "rejected"
     INCONCLUSIVE = "inconclusive"

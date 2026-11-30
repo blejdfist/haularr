@@ -122,14 +122,14 @@ async def test_classify_missing_media(app, settings):
 
         await session.commit()
 
-    assert status == EligibilityStatus.MISSING.value
+    assert status == EligibilityStatus.MISSING
 
     # Check eligibility was persisted
     async with factory() as session:
         item_repo = SourceItemRepository(session)
         updated = await item_repo.get(item.id)
         assert updated is not None
-        assert updated.last_eligibility == EligibilityStatus.MISSING.value
+        assert updated.last_eligibility == EligibilityStatus.MISSING
 
 
 @pytest.mark.asyncio
@@ -188,7 +188,7 @@ async def test_classify_not_registered(app, settings):
 
         await session.commit()
 
-    assert status == EligibilityStatus.NOT_REGISTERED.value
+    assert status == EligibilityStatus.NOT_REGISTERED
 
 
 @pytest.mark.asyncio
@@ -254,7 +254,7 @@ async def test_classify_already_available(app, settings):
 
         await session.commit()
 
-    assert status == EligibilityStatus.ALREADY_AVAILABLE.value
+    assert status == EligibilityStatus.ALREADY_AVAILABLE
 
 
 @pytest.mark.asyncio
@@ -273,7 +273,7 @@ async def test_first_scan_auto_queues_missing_item(app, settings):
             adapter_type="rtorrent",
             connection_config_json={"xmlrpc_url": "http://rt.example/RPC2"},
             credential_ref="",
-            onboarding_state=OnboardingState.PENDING.value,
+            onboarding_state=OnboardingState.PENDING,
         )
         label_repo = LabelRuleRepository(session)
         await label_repo.create(
@@ -338,7 +338,7 @@ async def test_auto_queue_after_onboarding(app, settings):
             adapter_type="rtorrent",
             connection_config_json={"xmlrpc_url": "http://rt.example/RPC2"},
             credential_ref="",
-            onboarding_state=OnboardingState.COMPLETED.value,  # Onboarding done
+            onboarding_state=OnboardingState.COMPLETED,  # Onboarding done
         )
         label_repo = LabelRuleRepository(session)
         await label_repo.create(
@@ -403,7 +403,7 @@ async def test_no_duplicate_jobs_on_rescan(app, settings):
             adapter_type="rtorrent",
             connection_config_json={"xmlrpc_url": "http://rt.example/RPC2"},
             credential_ref="",
-            onboarding_state=OnboardingState.COMPLETED.value,
+            onboarding_state=OnboardingState.COMPLETED,
         )
         label_repo = LabelRuleRepository(session)
         await label_repo.create(
@@ -470,7 +470,7 @@ async def test_unrouted_items_not_queued(app, settings):
             adapter_type="rtorrent",
             connection_config_json={"xmlrpc_url": "http://rt.example/RPC2"},
             credential_ref="",
-            onboarding_state=OnboardingState.COMPLETED.value,
+            onboarding_state=OnboardingState.COMPLETED,
         )
         # Only "movies" label rule, but item has "tv" label
         label_repo = LabelRuleRepository(session)
@@ -510,15 +510,15 @@ async def test_unrouted_items_not_queued(app, settings):
         item_repo = SourceItemRepository(session)
         items, _ = await item_repo.list_filtered(source_id=source_id)
         assert len(items) == 1
-        assert items[0].last_eligibility == EligibilityStatus.UNROUTED.value
+        assert items[0].last_eligibility == EligibilityStatus.UNROUTED
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "episode_ids,expected",
     [
-        ([], EligibilityStatus.NEEDS_REVIEW.value),
-        ([1, 2], EligibilityStatus.ALREADY_AVAILABLE.value),
+        ([], EligibilityStatus.NEEDS_REVIEW),
+        ([1, 2], EligibilityStatus.ALREADY_AVAILABLE),
     ],
 )
 async def test_classify_series_by_resolved_episodes(app, settings, episode_ids, expected):
@@ -632,7 +632,7 @@ async def test_cancelled_job_not_requeued_on_rescan(app, settings):
             adapter_type="rtorrent",
             connection_config_json={"xmlrpc_url": "http://rt.example/RPC2"},
             credential_ref="",
-            onboarding_state=OnboardingState.COMPLETED.value,
+            onboarding_state=OnboardingState.COMPLETED,
         )
         await LabelRuleRepository(session).create(
             source_id=source.id,
@@ -692,7 +692,7 @@ async def test_rescan_skips_classification_once_item_has_job(app, settings):
             adapter_type="rtorrent",
             connection_config_json={"xmlrpc_url": "http://rt.example/RPC2"},
             credential_ref="",
-            onboarding_state=OnboardingState.COMPLETED.value,
+            onboarding_state=OnboardingState.COMPLETED,
         )
         await LabelRuleRepository(session).create(
             source_id=source.id,
@@ -743,7 +743,7 @@ async def test_not_registered_is_rechecked_every_scan(app, settings):
             adapter_type="rtorrent",
             connection_config_json={"xmlrpc_url": "http://rt.example/RPC2"},
             credential_ref="",
-            onboarding_state=OnboardingState.COMPLETED.value,
+            onboarding_state=OnboardingState.COMPLETED,
         )
         await LabelRuleRepository(session).create(
             source_id=source.id,
@@ -756,7 +756,7 @@ async def test_not_registered_is_rechecked_every_scan(app, settings):
         source_id = source.id
 
     async def not_registered(session, item, *a):
-        item.last_eligibility = EligibilityStatus.NOT_REGISTERED.value
+        item.last_eligibility = EligibilityStatus.NOT_REGISTERED
         return item.last_eligibility
 
     spy = AsyncMock(side_effect=not_registered)

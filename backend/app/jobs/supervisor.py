@@ -186,7 +186,7 @@ class DiscoverySupervisor:
                     .join(SourceItem, Job.source_item_id == SourceItem.id)
                     .where(
                         SourceItem.source_id == source_id,
-                        Job.status == JobStatus.WAITING_SOURCE.value,
+                        Job.status == JobStatus.WAITING_SOURCE,
                     )
                     .limit(1)
                 )

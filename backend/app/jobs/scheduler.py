@@ -94,7 +94,7 @@ class JobScheduler:
             now = _utcnow()
 
             try:
-                stages = [s.value for s in WORKERS]
+                stages = list(WORKERS)
                 job = await repo.claim_next(stages, worker_token, lease_until, now)
             except Exception:
                 logger.exception("Claim failed")
@@ -117,7 +117,7 @@ class JobScheduler:
             result = await runner.execute()
             if result is None:
                 return
-            logger.info("Job %s stage %s completed: %s", runner.label, stage, result.status.value)
+            logger.info("Job %s stage %s completed: %s", runner.label, stage, result.status)
 
             # Transition to next stage
             if result.status == StageRunStatus.SUCCEEDED:
@@ -162,7 +162,7 @@ class JobScheduler:
                 # Last stage — mark completed
                 await repo.update(
                     job_id,
-                    status=JobStatus.COMPLETED.value,
+                    status=JobStatus.COMPLETED,
                     ended_at=_utcnow(),
                     worker_token=None,
                     lease_expires_at=None,
@@ -176,8 +176,8 @@ class JobScheduler:
             else:
                 await repo.update(
                     job_id,
-                    status=JobStatus.QUEUED.value,
-                    stage=following.value,
+                    status=JobStatus.QUEUED,
+                    stage=following,
                     worker_token=None,
                     lease_expires_at=None,
                     attempts=0,
@@ -189,7 +189,7 @@ class JobScheduler:
                     severity="info",
                     kind="stage.completed",
                     stage=stage,
-                    message=f"Stage {stage} succeeded, transitioning to {following.value}",
+                    message=f"Stage {stage} succeeded, transitioning to {following}",
                 )
             await session.commit()
 
@@ -218,7 +218,7 @@ class JobScheduler:
                 next_run = _utcnow() + timedelta(seconds=backoff)
                 await repo.update(
                     job_id,
-                    status=JobStatus.RETRY_WAIT.value,
+                    status=JobStatus.RETRY_WAIT,
                     attempts=attempts,
                     next_run_at=next_run,
                     worker_token=None,
@@ -238,7 +238,7 @@ class JobScheduler:
                 # Max retries reached or not retryable
                 await repo.update(
                     job_id,
-                    status=JobStatus.NEEDS_ATTENTION.value,
+                    status=JobStatus.NEEDS_ATTENTION,
                     error_code=error_code,
                     error_detail=error_detail,
                     worker_token=None,
@@ -266,7 +266,7 @@ class JobScheduler:
             status = parked or JobStatus.NEEDS_ATTENTION
             await repo.update(
                 job_id,
-                status=status.value,
+                status=status,
                 error_code=error_code,
                 error_detail=error_detail,
                 worker_token=None,
@@ -292,7 +292,7 @@ class JobScheduler:
             repo = JobRepository(session)
             await repo.update(
                 job_id,
-                status=JobStatus.PAUSED.value,
+                status=JobStatus.PAUSED,
                 worker_token=None,
                 lease_expires_at=None,
             )
