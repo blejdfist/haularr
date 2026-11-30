@@ -227,7 +227,11 @@ class DiscoveryService:
                         SourceItem.source_id == source_id,
                         Job.stage.in_(early),
                         Job.status.not_in(
-                            (JobStatus.RUNNING.value, JobStatus.NEEDS_ATTENTION.value)
+                            (
+                                JobStatus.WAITING.value,
+                                JobStatus.RUNNING.value,
+                                JobStatus.NEEDS_ATTENTION.value,
+                            )
                         ),
                         # Open jobs, plus ones an earlier build ended as skipped for this reason.
                         Job.ended_at.is_(None) | (Job.error_code == "source_removed"),

@@ -15,7 +15,7 @@ from starlette.exceptions import HTTPException
 
 from app import __version__
 from app.settings import Settings, get_settings
-from app.task_runner import runner
+from app.task_runner import apply_limits, runner
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +104,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 
     # Load persisted settings from DB (overrides env/file defaults)
     await _load_persisted_settings(settings)
+    apply_limits(settings)
 
     from app.jobs.recovery import Recovery
     from app.jobs.scheduler import JobScheduler

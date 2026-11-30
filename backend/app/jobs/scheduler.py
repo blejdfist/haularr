@@ -1,8 +1,7 @@
 """In-app SQLite-backed job scheduler.
 
-Polls eligible jobs approximately once per second and dispatches them
-according to stage-specific concurrency. Status and claims persist in SQLite.
-In-memory semaphores cap actively running stages.
+Polls eligible jobs approximately once per second and starts their stage; a stage that
+needs a task slot waits for it. Status and claims persist in SQLite.
 """
 
 from __future__ import annotations
@@ -17,54 +16,15 @@ from app.database.repositories import JobRepository
 from app.database.session import get_session_factory
 from app.domain.models import JobStage, JobStatus, StageRunStatus
 from app.settings import Settings
-from app.task_runner import pools
 
 logger = logging.getLogger(__name__)
+
+# source_download has no worker: discovery drives it while the torrent downloads.
+_CLAIMABLE = tuple(s.value for s in JobStage if s != JobStage.SOURCE_DOWNLOAD)
 
 
 def _utcnow() -> datetime:
     return datetime.now(UTC)
-
-
-class StageSemaphore:
-    """Asyncio semaphore with a configurable limit that can change at runtime."""
-
-    def __init__(self, initial_limit: int) -> None:
-        self._limit = initial_limit
-        self._in_use = 0
-        self._changed = asyncio.Event()
-
-    @property
-    def limit(self) -> int:
-        return self._limit
-
-    def set_limit(self, new_limit: int) -> None:
-        """Adjust the limit. Only takes effect for new acquisitions."""
-        if new_limit == self._limit:
-            return
-        self._limit = new_limit
-        self._changed.set()
-
-    async def acquire(self) -> bool:
-        try:
-            async with asyncio.timeout(0.1):
-                while self._in_use >= self._limit:
-                    self._changed.clear()
-                    await self._changed.wait()
-                # No await between the capacity check and reservation.
-                self._in_use += 1
-            return True
-        except TimeoutError:
-            return False
-
-    def release(self) -> None:
-        self._in_use -= 1
-        self._changed.set()
-
-    @property
-    def current_value(self) -> int:
-        """Available permits, accounting for holders from before a limit change."""
-        return max(0, self._limit - self._in_use)
 
 
 class JobScheduler:
@@ -74,52 +34,8 @@ class JobScheduler:
         self.settings = settings
         self._running = False
         self._task: asyncio.Task | None = None
-        self._stage_semaphores: dict[str, StageSemaphore] = {}
         self._active_jobs: dict[str, asyncio.Task] = {}
         self._shutdown_event = asyncio.Event()
-
-        # Initialize stage semaphores
-        self._init_semaphores()
-
-    def _init_semaphores(self) -> None:
-        """Create semaphores for each stage with configured limits."""
-        self._stage_semaphores = {
-            # source_download has no worker: discovery drives it while the torrent downloads.
-            # A 10 only bounds how many jobs may be in a stage. The disk work of verify,
-            # extract, move and cleanup is limited by the background task pool (app/task_runner.py).
-            JobStage.CHECK_LIBRARY.value: StageSemaphore(10),  # Lightweight
-            JobStage.TRANSFER.value: StageSemaphore(self.settings.max_concurrent_download_jobs),
-            JobStage.VERIFY.value: StageSemaphore(10),
-            JobStage.EXTRACT.value: StageSemaphore(10),
-            JobStage.MOVE.value: StageSemaphore(10),
-            JobStage.INSPECT_IMPORT.value: StageSemaphore(10),  # Lightweight
-            JobStage.IMPORT.value: StageSemaphore(self.settings.max_concurrent_import_jobs),
-            JobStage.CLEANUP.value: StageSemaphore(10),
-        }
-        self._apply_task_limits()
-
-    def update_concurrency_limits(self) -> None:
-        """Apply live limits while preserving occupied slots."""
-        stages = {
-            JobStage.TRANSFER.value: self.settings.max_concurrent_download_jobs,
-            JobStage.IMPORT.value: self.settings.max_concurrent_import_jobs,
-        }
-        for stage, limit in stages.items():
-            if stage in self._stage_semaphores:
-                self._stage_semaphores[stage].set_limit(limit)
-        self._apply_task_limits()
-
-    def _apply_task_limits(self) -> None:
-        pools.background.set_limit(self.settings.max_concurrent_background_tasks)
-        pools.download.set_limit(self.settings.max_concurrent_download_jobs)
-        pools.simple.set_limit(self.settings.max_concurrent_simple_tasks)
-
-    @property
-    def active_download_count(self) -> int:
-        """Count of currently running download jobs."""
-        return len(
-            [t for s, t in self._active_jobs.items() if s.startswith(JobStage.TRANSFER.value)]
-        )
 
     async def start(self) -> None:
         """Start the scheduler loop."""
@@ -166,50 +82,42 @@ class JobScheduler:
             await asyncio.sleep(1.0)
 
     async def _poll_and_dispatch(self) -> None:
-        """Check each stage for available slots and dispatch eligible jobs."""
+        """Start every eligible job."""
+        while await self._claim_and_dispatch():
+            pass
+
+    async def _claim_and_dispatch(self) -> bool:
+        """Claim one job and start its stage. False when there was none."""
         factory = get_session_factory(self.settings)
+        async with factory() as session:
+            repo = JobRepository(session)
+            worker_token = str(uuid.uuid4())
+            lease_until = _utcnow() + timedelta(seconds=self.settings.stage_lease_seconds)
+            now = _utcnow()
 
-        for stage in _STAGE_ORDER:
-            semaphore = self._stage_semaphores.get(stage)
-            if not semaphore:
-                continue
+            try:
+                job = await repo.claim_next(_CLAIMABLE, worker_token, lease_until, now)
+            except Exception:
+                logger.exception("Claim failed")
+                return False
 
-            # Try to acquire a slot
-            acquired = await semaphore.acquire()
-            if not acquired:
-                continue
+        if job is None:
+            return False
 
-            # Try to claim a job
-            async with factory() as session:
-                repo = JobRepository(session)
-                worker_token = str(uuid.uuid4())
-                lease_until = _utcnow() + timedelta(seconds=self.settings.stage_lease_seconds)
-                now = _utcnow()
+        task = asyncio.create_task(self._run_job(job.id, job.stage, worker_token))
+        # By claim, not job: a resumed job's earlier claim may still be queued.
+        self._active_jobs[worker_token] = task
+        return True
 
-                try:
-                    job = await repo.claim_next(stage, worker_token, lease_until, now)
-                except Exception:
-                    logger.exception("Claim failed for stage %s", stage)
-                    semaphore.release()
-                    continue
-
-            if job is None:
-                semaphore.release()
-                continue
-
-            # Dispatch the job
-            task = asyncio.create_task(self._run_job(job.id, stage, worker_token, semaphore))
-            self._active_jobs[f"{stage}:{job.id}"] = task
-
-    async def _run_job(
-        self, job_id: str, stage: str, worker_token: str, semaphore: StageSemaphore
-    ) -> None:
+    async def _run_job(self, job_id: str, stage: str, worker_token: str) -> None:
         """Run a single job stage, then transition to next stage."""
         from app.jobs.runner import JobRunner
 
         runner = JobRunner(self.settings, job_id, stage, worker_token)
         try:
             result = await runner.execute()
+            if result is None:
+                return
             logger.info("Job %s stage %s completed: %s", runner.label, stage, result.status.value)
 
             # Transition to next stage
@@ -243,9 +151,7 @@ class JobScheduler:
                 job_id, stage, "unexpected_error", "Unhandled exception", False
             )
         finally:
-            semaphore.release()
-            key = f"{stage}:{job_id}"
-            self._active_jobs.pop(key, None)
+            self._active_jobs.pop(worker_token, None)
 
     async def _transition_success(self, job_id: str, stage: str) -> None:
         """Move job to next stage on success."""

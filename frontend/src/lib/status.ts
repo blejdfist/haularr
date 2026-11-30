@@ -2,7 +2,7 @@ export type StatusGroup = 'active' | 'failed' | 'done';
 
 export const STATUS_GROUPS: Record<StatusGroup, string[]> = {
   active: [
-    'queued', 'running', 'retry_wait', 'waiting_source', 'waiting_transfer', 'waiting_library',
+    'queued', 'waiting', 'running', 'retry_wait', 'waiting_source', 'waiting_transfer', 'waiting_library',
     'waiting_approval', 'waiting_external', 'paused',
   ],
   failed: ['failed', 'needs_attention'],

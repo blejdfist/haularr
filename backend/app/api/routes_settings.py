@@ -5,6 +5,8 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
+from app.task_runner import apply_limits
+
 router = APIRouter(tags=["system"])
 
 
@@ -67,16 +69,6 @@ async def patch_settings_api(body: SettingsPatch, request: Request) -> SettingsR
             await repo.set(f"setting:{field}", value)
         await session.commit()
 
-    # Apply concurrency limits to live scheduler
-    if hasattr(request.app.state, "scheduler") and any(
-        k in updates
-        for k in [
-            "max_concurrent_download_jobs",
-            "max_concurrent_background_tasks",
-            "max_concurrent_simple_tasks",
-            "max_concurrent_import_jobs",
-        ]
-    ):
-        request.app.state.scheduler.update_concurrency_limits()
+    apply_limits(settings)
 
     return await get_settings_api(request)

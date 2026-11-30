@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { jobSteps, PHASES } from '../src/lib/pipeline';
+import { jobSteps, PHASES, reasonFor } from '../src/lib/pipeline';
 
 const states = (s: ReturnType<typeof jobSteps>) => s.map((x) => x.state);
 
@@ -7,6 +7,12 @@ describe('jobSteps', () => {
   it('has seven phases in order', () => {
     expect(PHASES.map((p) => p.label)).toEqual(['Download', 'Library', 'Transfer', 'Verify', 'Unpack', 'Import', 'Finish']);
   });
+  it('waiting for a slot', () => {
+    const job = { status: 'waiting', stage: 'verify', error_detail: 'old error' };
+    expect(jobSteps(job)[3].state).toBe('active');
+    expect(reasonFor(job)).toBeUndefined(); // a reason would show the job as stuck
+  });
+
   it('running mid-pipeline', () => {
     expect(states(jobSteps({ status: 'running', stage: 'extract' })))
       .toEqual(['done', 'done', 'done', 'done', 'active', 'pending', 'pending']);

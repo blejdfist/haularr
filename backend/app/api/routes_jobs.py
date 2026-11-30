@@ -248,6 +248,7 @@ async def skip_library_check(job_id: str, session: SessionDep):
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     if job.stage not in ("source_download", "check_library") or job.status in (
+        "waiting",
         "running",
         "cancelled",
     ):

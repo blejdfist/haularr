@@ -42,113 +42,6 @@ async def test_scheduler_starts_and_stops(app):
 
 
 @pytest.mark.asyncio
-async def test_concurrency_limit_three_download_jobs(app, settings, tmp_path):
-    """At most 3 concurrent download jobs globally; 4th waits."""
-    # Create a source with a label rule
-    from app.database.session import get_session_factory
-    from app.jobs.scheduler import JobScheduler
-
-    sess_factory = get_session_factory(settings)
-    async with sess_factory() as session:
-        source_repo = SourceRepository(session)
-        source = await source_repo.create(
-            name="Test Source",
-            adapter_type="rtorrent",
-            connection_config_json={},
-            credential_ref="",
-        )
-
-        # Create label rule
-        label_repo = LabelRuleRepository(session)
-        rule = await label_repo.create(
-            source_id=source.id,
-            label="tv",
-            temporary_directory=str(tmp_path / "temp"),
-            completed_directory=str(tmp_path / "completed"),
-        )
-
-        # Create 4 source items
-        item_repo = SourceItemRepository(session)
-        items = []
-        for i in range(4):
-            item, _ = await item_repo.upsert(
-                source_id=source.id,
-                remote_id=f"hash_{i}",
-                title=f"Test.Show.S01E{i + 1}",
-                labels_json=["tv"],
-                source_status="completed",
-                remote_path=f"/downloads/Show{i}",
-                size_bytes=1000,
-            )
-            items.append(item)
-
-        # Create 4 jobs all in download stage
-        job_repo = JobRepository(session)
-        for i in range(4):
-            await job_repo.create(
-                source_item_id=items[i].id,
-                rule_id=rule.id,
-                config_snapshot_json={
-                    "source_id": source.id,
-                    "label": "tv",
-                    "transfer_id": None,
-                    "temporary_directory": str(tmp_path / "temp"),
-                    "completed_directory": str(tmp_path / "completed"),
-                },
-                status="queued",
-                stage=JobStage.TRANSFER.value,
-                priority=10 - i,
-            )
-        await session.commit()
-
-    # Create scheduler with limit=3
-    from app.settings import Settings
-
-    test_settings = Settings(
-        config_dir=settings.config_dir,
-        static_dir=settings.static_dir,
-        secret_key=settings.secret_key,
-        max_concurrent_download_jobs=3,
-    )
-
-    scheduler = JobScheduler(test_settings)
-
-    # Verify semaphore has limit 3
-    download_sem = scheduler._stage_semaphores[JobStage.TRANSFER.value]
-    assert download_sem.limit == 3
-
-    # Start scheduler
-    await scheduler.start()
-    await asyncio.sleep(2)  # Let it try to claim jobs
-
-    # Check how many jobs are running
-    async with sess_factory() as session:
-        result = await session.execute(
-            select(Job).where(
-                Job.stage == JobStage.TRANSFER.value,
-                Job.status == JobStatus.RUNNING.value,
-            )
-        )
-        running_jobs = result.scalars().all()
-
-    # Should be at most 3 running (may be fewer if download stage fails fast)
-    assert len(running_jobs) <= 3, f"Expected ≤3 running, got {len(running_jobs)}"
-
-    await scheduler.stop()
-
-    # The 4th job should still be queued
-    async with sess_factory() as session:
-        result = await session.execute(
-            select(Job).where(
-                Job.stage == JobStage.TRANSFER.value,
-                Job.status == JobStatus.QUEUED.value,
-            )
-        )
-        queued_jobs = result.scalars().all()
-        assert len(queued_jobs) >= 1, "At least 1 job should be waiting in queue"
-
-
-@pytest.mark.asyncio
 async def test_lease_expiry_and_recovery(app, settings):
     """Expired leases are reclaimed by recovery."""
     from app.database.session import get_session_factory
@@ -286,11 +179,11 @@ async def test_job_claim_atomicity(app, settings):
 
     async with factory() as session:
         repo = JobRepository(session)
-        claimed1 = await repo.claim_next(JobStage.CHECK_LIBRARY.value, token1, lease_until, now)
+        claimed1 = await repo.claim_next([JobStage.CHECK_LIBRARY.value], token1, lease_until, now)
 
     async with factory() as session:
         repo = JobRepository(session)
-        claimed2 = await repo.claim_next(JobStage.CHECK_LIBRARY.value, token2, lease_until, now)
+        claimed2 = await repo.claim_next([JobStage.CHECK_LIBRARY.value], token2, lease_until, now)
 
     # First claim succeeds, second gets nothing
     assert claimed1 is not None
@@ -357,11 +250,3 @@ async def test_duplicate_active_job_blocked(app, settings):
         job_repo = JobRepository(session)
         existing = await job_repo.get_active_for_item(item.id)
         assert existing is not None
-
-
-def test_source_download_has_no_worker(settings):
-    from app.jobs.scheduler import JobScheduler
-
-    sems = JobScheduler(settings)._stage_semaphores
-    assert "source_download" not in sems
-    assert {"check_library", "transfer", "move"} <= set(sems)

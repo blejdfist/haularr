@@ -282,7 +282,7 @@
         {#if job.status === 'waiting_approval'}
           <Button size="xs" disabled={busy} onclick={() => act(endpoints.jobs.approve)}>Start</Button>
         {/if}
-        {#if ['source_download', 'check_library'].includes(job.stage) && !['running', 'cancelled'].includes(job.status) && !job.config_snapshot?.skip_library}
+        {#if ['source_download', 'check_library'].includes(job.stage) && !['waiting', 'running', 'cancelled'].includes(job.status) && !job.config_snapshot?.skip_library}
           <Button
             size="xs"
             color="alternative"
@@ -291,7 +291,7 @@
             onclick={() => act(endpoints.jobs.skipLibrary)}>Skip library check</Button
           >
         {/if}
-        {#if !['running', 'queued', 'waiting_source'].includes(job.status)}
+        {#if !['waiting', 'running', 'queued', 'waiting_source'].includes(job.status)}
           <Button
             size="xs"
             color="alternative"
@@ -300,7 +300,7 @@
             onclick={() => act(endpoints.jobs.restart)}>Restart</Button
           >
         {/if}
-        {#if job.status === 'running' || job.status === 'queued'}
+        {#if ['waiting', 'running', 'queued'].includes(job.status)}
           <Button size="xs" color="alternative" disabled={busy} onclick={() => act(endpoints.jobs.pause)}>Pause</Button>
         {/if}
         {#if job.status === 'paused'}

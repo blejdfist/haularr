@@ -1,6 +1,7 @@
 """Job runner — executes a single job stage.
 
-Each stage implementation is idempotent and reconcileable.
+Each stage implementation is idempotent and reconcileable. A stage decorated with a
+pool runs in one of its slots; the others only await the library.
 Stages run outside the DB transaction; progress is persisted periodically.
 """
 
@@ -17,14 +18,23 @@ from typing import Any
 
 from sqlalchemy import select, update
 
+from app.database.models import Job
 from app.database.repositories import JobRepository
 from app.database.session import get_session_factory
-from app.domain.models import EligibilityStatus, JobStage, StageRunStatus, TransferStatus
+from app.domain.models import (
+    EligibilityStatus,
+    JobStage,
+    JobStatus,
+    StageRunStatus,
+    TransferStatus,
+)
 from app.logging_buffer import job_name
 from app.processing.cleanup import sanitize_dirname
 from app.processing.publication import long_path, plain_path
 from app.security import decrypt_secret
 from app.settings import Settings
+from app.task_runner import pools
+from app.task_runner import runner as task_runner
 
 logger = logging.getLogger(__name__)
 
@@ -83,34 +93,57 @@ class JobRunner:
         self._cancelled = False
         self.label = job_id  # "Title" (id) once the job is loaded, for log lines
 
-    async def execute(self) -> StageResult:
-        """Execute the stage and return the result."""
-        factory = get_session_factory(self.settings)
+    async def execute(self) -> StageResult | None:
+        """Run the stage, in a slot of its pool if it has one.
 
-        # Create stage_run record
-        async with factory() as session:
+        None: the job was no longer waiting for this claim when its turn came (paused,
+        cancelled or claimed again), so nothing ran.
+        """
+        handler = self._get_stage_handler()
+        pool = getattr(handler, "pool", None)
+        self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
+        try:
+            if pool:
+                return await task_runner.run(pool, self._run_stage, handler.inline)
+            return await self._run_stage(handler)
+        finally:
+            self._heartbeat_task.cancel()
+            try:
+                await self._heartbeat_task
+            except asyncio.CancelledError:
+                pass
+
+    async def _run_stage(self, handler: Any) -> StageResult | None:
+        """Mark the waiting job running and call the stage, recording the run."""
+        async with get_session_factory(self.settings)() as session:
+            # Write first: SQLite refuses a read-then-write transaction beside another writer.
+            started = await session.scalar(
+                update(Job)
+                .where(
+                    Job.id == self.job_id,
+                    Job.worker_token == self.worker_token,
+                    Job.status == JobStatus.WAITING.value,
+                )
+                .values(status=JobStatus.RUNNING.value, updated_at=_utcnow())
+                .returning(Job.id)
+            )
+            if started is None:
+                return None
             repo = JobRepository(session)
             job = await repo.get(self.job_id)
-            if not job:
-                return StageResult(StageRunStatus.FAILED, "job_not_found", "Job not found", False)
+            assert job  # just updated
             self.label = job_name(job)
 
-            attempt = job.attempts
             stage_run = await repo.add_stage_run(
                 job_id=self.job_id,
                 stage=self.stage,
-                attempt=attempt + 1,
+                attempt=job.attempts + 1,
                 status=StageRunStatus.RUNNING.value,
                 started_at=_utcnow(),
             )
             await session.commit()
 
-        # Start heartbeat
-        self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
-
         try:
-            # Dispatch to stage handler
-            handler = self._get_stage_handler()
             result = await handler(job, stage_run.id)
             await self._close_run(
                 stage_run.id, result.status.value, result.error_code, result.error_detail
@@ -124,13 +157,6 @@ class JobRunner:
                 stage_run.id, StageRunStatus.FAILED.value, "unexpected_error", repr(exc)
             )
             raise
-        finally:
-            if self._heartbeat_task:
-                self._heartbeat_task.cancel()
-                try:
-                    await self._heartbeat_task
-                except asyncio.CancelledError:
-                    pass
 
     async def _heartbeat_loop(self) -> None:
         """Update lease periodically."""
@@ -143,16 +169,14 @@ class JobRunner:
                 logger.warning("Heartbeat failed for job %s", self.label, exc_info=True)
 
     async def _renew_lease(self) -> None:
+        lease_until = _utcnow() + timedelta(seconds=self.settings.stage_lease_seconds)
         async with get_session_factory(self.settings)() as session:
-            repo = JobRepository(session)
-            job = await repo.get(self.job_id)
-            if job and job.worker_token == self.worker_token:
-                await repo.update(
-                    self.job_id,
-                    lease_expires_at=_utcnow()
-                    + timedelta(seconds=self.settings.stage_lease_seconds),
-                )
-                await session.commit()
+            await session.execute(
+                update(Job)
+                .where(Job.id == self.job_id, Job.worker_token == self.worker_token)
+                .values(lease_expires_at=lease_until, updated_at=_utcnow())
+            )
+            await session.commit()
 
     def _get_stage_handler(self) -> Any:
         """Return the handler function for the current stage."""
@@ -260,6 +284,7 @@ class JobRunner:
             )
         return StageResult(StageRunStatus.SUCCEEDED)
 
+    @task_runner.task(pool=pools.download)
     async def _stage_transfer(self, job: Any, stage_run_id: str) -> StageResult:
         """Transfer files from the remote endpoint to Path A."""
         config = job.config_snapshot_json
@@ -541,6 +566,7 @@ class JobRunner:
         )
         return bytes_done
 
+    @task_runner.task(pool=pools.background)
     async def _stage_verify(self, job: Any, stage_run_id: str) -> StageResult:
         """Verify transferred files (SFV CRC32 check, size check)."""
         from app.processing.verification import load_sfv, verify_files
@@ -605,6 +631,7 @@ class JobRunner:
 
         return StageResult(StageRunStatus.SUCCEEDED)
 
+    @task_runner.task(pool=pools.background)
     async def _stage_extract(self, job: Any, stage_run_id: str) -> StageResult:
         """Extract archives (ZIP, RAR, multipart RAR) safely."""
         from app.processing.extraction import (
@@ -689,6 +716,7 @@ class JobRunner:
         )
         return StageResult(StageRunStatus.SUCCEEDED)
 
+    @task_runner.task(pool=pools.background)
     async def _stage_move(self, job: Any, stage_run_id: str) -> StageResult:
         """Move the downloaded item (or, for archives, the extracted files) to the completed folder."""
         from app.processing.publication import publish_item
@@ -918,6 +946,7 @@ class JobRunner:
 
         return StageResult(StageRunStatus.SUCCEEDED)
 
+    @task_runner.task(pool=pools.background)
     async def _stage_cleanup(self, job: Any, stage_run_id: str) -> StageResult:
         """Clean up temporary files safely."""
         from app.processing.cleanup import cleanup_path_a, cleanup_path_b

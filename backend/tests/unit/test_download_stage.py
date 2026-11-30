@@ -70,6 +70,9 @@ def stage(app, settings, tmp_path, monkeypatch, hidden):
     monkeypatch.setattr(FTPSAdapter, "inspect", fake_inspect)
 
     async def run(stage="transfer"):
+        async with get_session_factory(settings)() as session:  # as a new claim would
+            (await session.get_one(Job, job_id)).status = "waiting"
+            await session.commit()
         return await JobRunner(settings, job_id, stage, "tok").execute()
 
     async def setup():

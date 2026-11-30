@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { STATUS_GROUPS, groupOf, badgeColor, sourceHealth } from '../src/lib/status';
 
 const ALL = [
-  'queued', 'running', 'waiting_source', 'waiting_transfer', 'waiting_library', 'waiting_approval',
+  'queued', 'waiting', 'running', 'waiting_source', 'waiting_transfer', 'waiting_library', 'waiting_approval',
   'waiting_external', 'retry_wait', 'paused',
   'needs_attention', 'failed', 'completed', 'completed_with_warnings', 'cancelled', 'skipped',
 ];

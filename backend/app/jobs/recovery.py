@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime
 
-from sqlalchemy import and_, select, update
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import Job, JobFile, StageRun
@@ -33,7 +33,7 @@ class Recovery:
         self.settings = settings
 
     async def recover_expired_leases(self) -> int:
-        """Reclaim jobs with expired leases.
+        """Reclaim waiting jobs and running jobs with expired leases. Runs at startup only.
 
         Returns count of reclaimed jobs.
         """
@@ -42,13 +42,18 @@ class Recovery:
         reclaimed = 0
 
         async with factory() as session:
-            # Find jobs with expired leases that are still 'running'
+            # No claim survives a restart, and a waiting job has not started: take them all.
+            # A running one is left until its lease expires.
             result = await session.execute(
                 select(Job).where(
                     and_(
-                        Job.status == JobStatus.RUNNING.value,
-                        Job.lease_expires_at.is_not(None),
-                        Job.lease_expires_at <= now,
+                        or_(
+                            Job.status == JobStatus.WAITING.value,
+                            and_(
+                                Job.status == JobStatus.RUNNING.value,
+                                Job.lease_expires_at <= now,
+                            ),
+                        ),
                         Job.ended_at.is_(None),
                     )
                 )
@@ -57,7 +62,7 @@ class Recovery:
 
             for job in expired_jobs:
                 logger.warning(
-                    "Reclaiming job %s (stage %s) — lease expired at %s",
+                    "Reclaiming job %s (stage %s), lease until %s",
                     job_name(job),
                     job.stage,
                     job.lease_expires_at,

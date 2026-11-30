@@ -41,6 +41,7 @@ class EligibilityStatus(str, Enum):
 
 class JobStatus(str, Enum):
     QUEUED = "queued"
+    WAITING = "waiting"  # claimed; waits for a task slot
     RUNNING = "running"
     WAITING_SOURCE = "waiting_source"  # torrent still downloading on the seedbox
     WAITING_TRANSFER = "waiting_transfer"  # done on seedbox, no fetch configured

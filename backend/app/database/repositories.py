@@ -431,18 +431,18 @@ class JobRepository:
 
     async def claim_next(
         self,
-        stage: str,
+        stages: Sequence[str],
         worker_token: str,
         lease_until: datetime,
         now: datetime,
     ) -> Job | None:
-        """Atomic claim of the next eligible job for a given stage."""
+        """Atomic claim of the next eligible job in any of the given stages."""
         # Find candidate IDs
         subq = (
             select(Job.id)
             .where(
                 and_(
-                    Job.stage == stage,
+                    Job.stage.in_(stages),
                     Job.ended_at.is_(None),
                     or_(
                         Job.status == "queued",
@@ -472,7 +472,7 @@ class JobRepository:
                 )
             )
             .values(
-                status="running",
+                status="waiting",
                 worker_token=worker_token,
                 lease_expires_at=lease_until,
                 updated_at=_utcnow(),

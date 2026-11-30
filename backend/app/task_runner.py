@@ -2,6 +2,7 @@
 
 from typing import NamedTuple
 
+from app.settings import Settings
 from app.tasks import Pool, TaskRunner
 
 
@@ -20,3 +21,10 @@ pools = Pools(
     download=runner.pool("download", limit=3),
     simple=runner.pool("simple", limit=8),
 )
+
+
+def apply_limits(settings: Settings) -> None:
+    """Set the user-configurable pool limits; running tasks are never dropped."""
+    pools.background.set_limit(settings.max_concurrent_background_tasks)
+    pools.download.set_limit(settings.max_concurrent_download_jobs)
+    pools.simple.set_limit(settings.max_concurrent_simple_tasks)

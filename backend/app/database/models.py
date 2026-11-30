@@ -18,8 +18,6 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
-    event,
-    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON, DateTime
@@ -465,16 +463,3 @@ class AppSetting(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow
     )
-
-
-# ---------------------------------------------------------------------------
-# SQLite PRAGMA setup via event
-# ---------------------------------------------------------------------------
-
-
-@event.listens_for(Base.metadata, "after_create")
-def set_sqlite_pragmas(target, connection, **kwargs):  # type: ignore[no-untyped-def]
-    """Set SQLite pragmas for safety and performance."""
-    connection.execute(text("PRAGMA foreign_keys=ON"))
-    connection.execute(text("PRAGMA journal_mode=WAL"))
-    connection.execute(text("PRAGMA busy_timeout=5000"))

@@ -37,7 +37,8 @@ def get_engine(settings: Settings) -> AsyncEngine:
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA foreign_keys=ON")
             cursor.execute("PRAGMA journal_mode=WAL")
-            cursor.execute("PRAGMA busy_timeout=5000")
+            # Hundreds of claimed jobs write at once; each waits its turn for the lock.
+            cursor.execute("PRAGMA busy_timeout=30000")
             cursor.close()
 
     return _engine

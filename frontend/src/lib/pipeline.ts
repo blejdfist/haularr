@@ -14,6 +14,7 @@ export const PHASES = [
 const STATE: Record<string, StepState> = {
   running: 'active',
   queued: 'active',
+  waiting: 'active', // claimed, no free task slot yet; shows like queued, not as stuck
   waiting_source: 'active', // downloading on the seedbox
   waiting_transfer: 'waiting',
   waiting_library: 'waiting',
@@ -36,6 +37,7 @@ export function reasonFor(job: JobLike): string | undefined {
   if (job.status === 'paused') return 'Paused';
   if (job.status === 'waiting_library') return 'Not in library yet';
   if (job.status === 'waiting_approval') return 'Waiting for you to start it';
+  if (job.status === 'waiting') return undefined; // an earlier attempt's error no longer applies
   if (job.error_detail) return job.error_detail;
   if (job.error_code === 'no_transfer_config') return 'No fetch config on this source';
   return undefined;

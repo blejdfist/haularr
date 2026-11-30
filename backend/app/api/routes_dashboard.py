@@ -91,6 +91,7 @@ async def get_dashboard(session: SessionDep):
     return {
         "jobs": {
             "queued": status_counts.get("queued", 0),
+            "waiting": status_counts.get("waiting", 0),
             "running": status_counts.get("running", 0),
             "retry_wait": status_counts.get("retry_wait", 0),
             "needs_attention": status_counts.get("needs_attention", 0),

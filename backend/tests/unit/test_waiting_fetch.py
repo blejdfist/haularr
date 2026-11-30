@@ -10,7 +10,7 @@ from app.database.session import get_session_factory
 FETCH = {"host": "ftp.example", "port": 21, "username": "u", "password": "p", "path_mappings": []}
 
 
-async def _job(settings, status="queued", source_name="S", error_code=None) -> tuple[str, str]:
+async def _job(settings, status="waiting", source_name="S", error_code=None) -> tuple[str, str]:
     async with get_session_factory(settings)() as session:
         source = await SourceRepository(session).create(
             name=source_name, adapter_type="rtorrent", connection_config_json={}, credential_ref=""
@@ -35,6 +35,7 @@ async def _job(settings, status="queued", source_name="S", error_code=None) -> t
             stage="transfer",
             status=status,
             error_code=error_code,
+            worker_token="tok",
             config_snapshot_json={
                 "source_id": source.id,
                 "transfer_id": None,
@@ -53,13 +54,11 @@ async def _get(settings, job_id) -> Job:
 
 @pytest.mark.asyncio
 async def test_transfer_without_fetch_parks_waiting_transfer(app, settings):
-    from app.jobs.scheduler import JobScheduler, StageSemaphore
+    from app.jobs.scheduler import JobScheduler
 
     _, job_id = await _job(settings)
     sched = JobScheduler(settings)
-    sem = StageSemaphore(1)
-    await sem.acquire()
-    await sched._run_job(job_id, "transfer", "tok", sem)
+    await sched._run_job(job_id, "transfer", "tok")
 
     job = await _get(settings, job_id)
     assert job.status == "waiting_transfer"
@@ -89,16 +88,14 @@ async def test_saving_fetch_resumes_waiting_jobs(auth_client, settings):
 @pytest.mark.asyncio
 async def test_download_uses_fetch_saved_after_job_was_created(auth_client, settings):
     """Snapshot taken before fetch existed must not park once the source has fetch."""
-    from app.jobs.scheduler import JobScheduler, StageSemaphore
+    from app.jobs.scheduler import JobScheduler
 
     source_id, job_id = await _job(settings)
     r = await auth_client.patch(f"/api/v1/sources/{source_id}", json={"fetch": FETCH})
     assert r.status_code == 200, r.text
 
     sched = JobScheduler(settings)
-    sem = StageSemaphore(1)
-    await sem.acquire()
-    await sched._run_job(job_id, "transfer", "tok", sem)
+    await sched._run_job(job_id, "transfer", "tok")
 
     job = await _get(settings, job_id)
     assert job.error_code != "no_transfer_config"
@@ -144,7 +141,7 @@ async def test_stage_run_is_closed_with_result(app, settings, monkeypatch):
     _, job_id = await _job(settings)
     result = await JobRunner(settings, job_id, "cleanup", "tok").execute()
     [run] = await _runs(settings, job_id)
-    assert run.status == result.status.value == "succeeded"
+    assert result and run.status == result.status.value == "succeeded"
     assert run.ended_at is not None
 
 

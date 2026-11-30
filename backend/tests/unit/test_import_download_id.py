@@ -20,7 +20,7 @@ from tests.unit.test_waiting_fetch import _job
 async def test_job_import_links_every_accepted_file_to_source_torrent(
     app, settings, adapter_type, infohash, skip_library
 ):
-    _, job_id = await _job(settings, "running")
+    _, job_id = await _job(settings)
     async with get_session_factory(settings)() as session:
         job = await session.get_one(Job, job_id)
         item = await session.get_one(SourceItem, job.source_item_id)
@@ -81,7 +81,7 @@ async def test_job_import_links_every_accepted_file_to_source_torrent(
 
     result = await JobRunner(settings, job_id, "import", "tok").execute()
 
-    assert result.status == StageRunStatus.SUCCEEDED, result
+    assert result and result.status == StageRunStatus.SUCCEEDED, result
     assert held == [0]  # imports have no limit: a waiting one must not hold a connection
     # Keep inspection on the published folder: downloadId would override it in Sonarr.
     assert set(inspect.calls[0].request.url.params) == {"folder"}

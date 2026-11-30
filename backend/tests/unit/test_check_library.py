@@ -29,7 +29,7 @@ def verdict(monkeypatch):
 
 
 async def _gated_job(settings, automatic=True, approved=False) -> str:
-    _, job_id = await _job(settings, "running")
+    _, job_id = await _job(settings)
     async with get_session_factory(settings)() as session:
         job = await session.get_one(Job, job_id)
         job.stage = "check_library"
@@ -40,11 +40,9 @@ async def _gated_job(settings, automatic=True, approved=False) -> str:
 
 
 async def _run(settings, job_id):
-    from app.jobs.scheduler import JobScheduler, StageSemaphore
+    from app.jobs.scheduler import JobScheduler
 
-    sem = StageSemaphore(1)
-    await sem.acquire()
-    await JobScheduler(settings)._run_job(job_id, "check_library", "tok", sem)
+    await JobScheduler(settings)._run_job(job_id, "check_library", "tok")
     return await _get(settings, job_id)
 
 
@@ -53,7 +51,7 @@ async def test_check_library_missing_continues(app, settings, verdict):
 
     job_id = await _gated_job(settings)
     result = await JobRunner(settings, job_id, "check_library", "tok").execute()
-    assert result.status == StageRunStatus.SUCCEEDED
+    assert result and result.status == StageRunStatus.SUCCEEDED
 
 
 async def test_check_library_not_registered_parks(app, settings, verdict):
