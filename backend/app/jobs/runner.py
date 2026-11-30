@@ -29,13 +29,14 @@ from app.domain.models import (
     TransferStatus,
 )
 from app.jobs.stages.base import Stage, StageResult
+from app.jobs.stages.cleanup import CleanupStage
 from app.jobs.stages.extract import ExtractStage
 from app.jobs.stages.helpers import item_title_from_job
 from app.jobs.stages.move import MoveStage
 from app.jobs.stages.verify import VerifyStage
 from app.logging_buffer import job_name
 from app.processing.cleanup import sanitize_dirname
-from app.processing.publication import long_path, plain_path
+from app.processing.publication import long_path
 from app.security import decrypt_secret
 from app.settings import Settings
 from app.task_runner import pools
@@ -61,6 +62,7 @@ _STAGE_CLASSES: dict[str, type[Stage]] = {
     JobStage.VERIFY.value: VerifyStage,
     JobStage.EXTRACT.value: ExtractStage,
     JobStage.MOVE.value: MoveStage,
+    JobStage.CLEANUP.value: CleanupStage,
 }
 
 StageCall = Callable[[Any, str], Awaitable[StageResult]]
@@ -194,7 +196,6 @@ class JobRunner:
             JobStage.TRANSFER.value: self._stage_transfer,
             JobStage.INSPECT_IMPORT.value: self._stage_inspect_import,
             JobStage.IMPORT.value: self._stage_import,
-            JobStage.CLEANUP.value: self._stage_cleanup,
         }
         handler: Any = handlers.get(self.stage, self._stage_unknown)
         pool = getattr(handler, "pool", None)
@@ -772,64 +773,6 @@ class JobRunner:
                 result.error,
                 True,
             )
-
-        return StageResult(StageRunStatus.SUCCEEDED)
-
-    @task_runner.task(pool=pools.background)
-    async def _stage_cleanup(self, job: Any, stage_run_id: str) -> StageResult:
-        """Clean up temporary files safely."""
-        from app.processing.cleanup import cleanup_path_a, cleanup_path_b
-
-        config = job.config_snapshot_json
-        temp_dir = config.get("temporary_directory", "/tmp")
-        completed_dir = config.get("completed_directory", "/tmp")
-        library_id = config.get("library_instance_id")
-        title = item_title_from_job(job)
-
-        # Clean Path A (always safe to clean after successful import)
-        result_a = await cleanup_path_a(temp_dir, title, self.job_id)
-        if not result_a.success:
-            return StageResult(
-                StageRunStatus.NEEDS_ATTENTION,
-                "cleanup_a_failed",
-                result_a.error,
-                False,  # Don't retry automatically
-            )
-        # In progress (A): the downloaded archives, so a count is enough. Completed (B):
-        # what the library left behind, which is worth seeing file by file.
-        # A is recorded now: a cancel while B is cleaned must not lose it.
-        progress = {
-            "cleaned_a": plain_path(result_a.cleaned_path_a),
-            "deleted_a": {"count": len(result_a.deleted), "bytes": result_a.deleted_bytes},
-        }
-        await self._update_progress(stage_run_id, progress)
-
-        # Clean Path B (only if library configured and import confirmed)
-        result_b = await cleanup_path_b(
-            completed_dir,
-            title,
-            self.job_id,
-            library_configured=bool(library_id),
-            import_confirmed=True,  # We only reach here after confirm_import succeeded
-        )
-
-        if not result_b.success and not result_b.skipped_b:
-            return StageResult(
-                StageRunStatus.NEEDS_ATTENTION,
-                "cleanup_b_failed",
-                result_b.error,
-                False,
-            )
-
-        await self._update_progress(
-            stage_run_id,
-            {
-                **progress,
-                "cleaned_b": plain_path(result_b.cleaned_path_b),
-                "deleted_b": {"files": result_b.deleted, "bytes": result_b.deleted_bytes},
-                "skipped_b": result_b.skipped_b,
-            },
-        )
 
         return StageResult(StageRunStatus.SUCCEEDED)
 

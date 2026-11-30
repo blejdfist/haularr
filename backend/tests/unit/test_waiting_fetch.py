@@ -133,11 +133,12 @@ async def _runs(settings, job_id):
 async def test_stage_run_is_closed_with_result(app, settings, monkeypatch):
     from app.domain.models import StageRunStatus
     from app.jobs.runner import JobRunner, StageResult
+    from app.jobs.stages.cleanup import CleanupStage
 
-    async def ok(self, job, run_id):
+    async def ok(self):
         return StageResult(StageRunStatus.SUCCEEDED)
 
-    monkeypatch.setattr(JobRunner, "_stage_cleanup", ok)
+    monkeypatch.setattr(CleanupStage, "run", ok)
     _, job_id = await _job(settings)
     result = await JobRunner(settings, job_id, "cleanup", "tok").execute()
     [run] = await _runs(settings, job_id)
@@ -148,11 +149,12 @@ async def test_stage_run_is_closed_with_result(app, settings, monkeypatch):
 @pytest.mark.asyncio
 async def test_stage_run_is_closed_when_handler_crashes(app, settings, monkeypatch):
     from app.jobs.runner import JobRunner
+    from app.jobs.stages.cleanup import CleanupStage
 
-    async def boom(self, job, run_id):
+    async def boom(self):
         raise RuntimeError("kaput")
 
-    monkeypatch.setattr(JobRunner, "_stage_cleanup", boom)
+    monkeypatch.setattr(CleanupStage, "run", boom)
     _, job_id = await _job(settings)
     with pytest.raises(RuntimeError):
         await JobRunner(settings, job_id, "cleanup", "tok").execute()
