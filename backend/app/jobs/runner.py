@@ -29,6 +29,7 @@ from app.domain.models import (
     TransferStatus,
 )
 from app.jobs.stages.base import Stage, StageResult, item_title_from_job, job_item_path
+from app.jobs.stages.move import MoveStage
 from app.jobs.stages.verify import VerifyStage
 from app.logging_buffer import job_name
 from app.processing.cleanup import sanitize_dirname
@@ -54,7 +55,10 @@ _LIBRARY_VERDICTS = {
     EligibilityStatus.NEEDS_REVIEW.value: ("needs_review", "Library needs review"),
 }
 
-_STAGE_CLASSES: dict[str, type[Stage]] = {JobStage.VERIFY.value: VerifyStage}
+_STAGE_CLASSES: dict[str, type[Stage]] = {
+    JobStage.VERIFY.value: VerifyStage,
+    JobStage.MOVE.value: MoveStage,
+}
 
 StageCall = Callable[[Any, str], Awaitable[StageResult]]
 
@@ -186,7 +190,6 @@ class JobRunner:
             JobStage.CHECK_LIBRARY.value: self._stage_check_library,
             JobStage.TRANSFER.value: self._stage_transfer,
             JobStage.EXTRACT.value: self._stage_extract,
-            JobStage.MOVE.value: self._stage_move,
             JobStage.INSPECT_IMPORT.value: self._stage_inspect_import,
             JobStage.IMPORT.value: self._stage_import,
             JobStage.CLEANUP.value: self._stage_cleanup,
@@ -652,35 +655,6 @@ class JobRunner:
                 "archives": unpacked,
             },
         )
-        return StageResult(StageRunStatus.SUCCEEDED)
-
-    @task_runner.task(pool=pools.background)
-    async def _stage_move(self, job: Any, stage_run_id: str) -> StageResult:
-        """Move the downloaded item (or, for archives, the extracted files) to the completed folder."""
-        from app.processing.publication import publish_item
-
-        result = await publish_item(
-            job_item_path(job),
-            job.config_snapshot_json.get("completed_directory", "/tmp"),
-            downloaded={f.local_relpath or f.remote_relpath for f in job.job_files},
-        )
-
-        await self._update_progress(
-            stage_run_id,
-            {
-                "published_path": result.published_path,
-                "files": result.published_files,
-            },
-        )
-
-        if not result.success:
-            return StageResult(
-                StageRunStatus.FAILED,
-                "publish_failed",
-                result.error,
-                True,
-            )
-
         return StageResult(StageRunStatus.SUCCEEDED)
 
     async def _stage_inspect_import(self, job: Any, stage_run_id: str) -> StageResult:
