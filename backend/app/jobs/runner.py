@@ -31,7 +31,8 @@ from app.jobs.stages.base import Stage, StageResult
 from app.jobs.stages.check_library import CheckLibraryStage
 from app.jobs.stages.cleanup import CleanupStage
 from app.jobs.stages.extract import ExtractStage
-from app.jobs.stages.helpers import item_title_from_job
+from app.jobs.stages.helpers import import_match, item_title_from_job, library_path
+from app.jobs.stages.inspect_import import InspectImportStage
 from app.jobs.stages.move import MoveStage
 from app.jobs.stages.verify import VerifyStage
 from app.logging_buffer import job_name
@@ -55,28 +56,11 @@ _STAGE_CLASSES: dict[str, type[Stage]] = {
     JobStage.VERIFY.value: VerifyStage,
     JobStage.EXTRACT.value: ExtractStage,
     JobStage.MOVE.value: MoveStage,
+    JobStage.INSPECT_IMPORT.value: InspectImportStage,
     JobStage.CLEANUP.value: CleanupStage,
 }
 
 StageCall = Callable[[Any, str], Awaitable[StageResult]]
-
-
-def _import_match(match_row: Any, job: Any, library: Any) -> Any:
-    """What the import expects the files to be. With the library check skipped (a pack the
-    library can't parse as one title) the library matches each file on its own instead."""
-    from app.domain.models import MediaMatch, MediaType
-
-    if job.config_snapshot_json.get("skip_library"):
-        return MediaMatch(
-            media_type=MediaType.MOVIE if library.adapter_type == "radarr" else MediaType.SERIES
-        )
-    if match_row:
-        return MediaMatch(
-            media_type=MediaType(match_row.media_type),
-            catalog_id=match_row.catalog_id,
-            episode_ids=match_row.episode_ids_json,
-        )
-    return None
 
 
 class JobRunner:
@@ -186,7 +170,6 @@ class JobRunner:
             return stage_class.pool, run_class
         handlers = {
             JobStage.TRANSFER.value: self._stage_transfer,
-            JobStage.INSPECT_IMPORT.value: self._stage_inspect_import,
             JobStage.IMPORT.value: self._stage_import,
         }
         handler: Any = handlers.get(self.stage, self._stage_unknown)
@@ -518,112 +501,6 @@ class JobRunner:
         )
         return bytes_done
 
-    async def _stage_inspect_import(self, job: Any, stage_run_id: str) -> StageResult:
-        """Inspect import candidates using Library Adapter."""
-        config = job.config_snapshot_json
-        library_id = config.get("library_instance_id")
-        if not library_id:
-            return StageResult(StageRunStatus.SKIPPED)
-
-        # Get library adapter and inspect
-        factory = get_session_factory(self.settings)
-        async with factory() as session:
-            from app.adapters.libraries import create_library_adapter
-            from app.database.models import MediaMatch as MediaMatchModel
-            from app.database.repositories import LibraryRepository
-            from app.security import decrypt_secret
-
-            lib_repo = LibraryRepository(session)
-            library = await lib_repo.get(library_id)
-            if not library:
-                return StageResult(
-                    StageRunStatus.FAILED,
-                    "library_not_found",
-                    "Library instance not found",
-                    False,
-                )
-
-            # Get the media match for this source item
-            match_result = await session.execute(
-                select(MediaMatchModel).where(MediaMatchModel.source_item_id == job.source_item_id)
-            )
-            match = _import_match(match_result.scalar_one_or_none(), job, library)
-            if not match:
-                return StageResult(
-                    StageRunStatus.NEEDS_ATTENTION,
-                    "no_match",
-                    "No media match found for source item",
-                    False,
-                )
-
-            # Decrypt API key
-            api_key = library.api_key_secret_ref
-            if api_key.startswith("enc:"):
-                master_key = self._get_master_key()
-                api_key = decrypt_secret(api_key[4:], master_key)
-
-            adapter = create_library_adapter(
-                library.id,
-                library.adapter_type,
-                library.base_url,
-                api_key,
-                library.options_json,
-            )
-
-            # The ready path is the published directory in Path B
-            completed_dir = config.get("completed_directory", "/tmp")
-            sanitized_title = sanitize_dirname(item_title_from_job(job))
-            ready_path = _library_path(
-                str(Path(completed_dir) / sanitized_title),
-                (library.options_json or {}).get("path_mappings"),
-            )
-
-            await session.commit()  # frees the connection while the library is asked
-            try:
-                inspection = await adapter.inspect_import(ready_path, match)
-            except Exception as e:
-                return StageResult(
-                    StageRunStatus.FAILED,
-                    "inspect_failed",
-                    str(e),
-                    True,
-                )
-
-            # Store inspection results
-            await self._update_progress(
-                stage_run_id,
-                {
-                    "candidates": len(inspection.candidates),
-                    "all_rejected": inspection.all_rejected,
-                },
-            )
-
-            if inspection.all_rejected:
-                return StageResult(
-                    StageRunStatus.NEEDS_ATTENTION,
-                    "all_rejected",
-                    _rejection_summary(inspection, ready_path),
-                    False,
-                )
-
-            # Store candidates for the import stage
-
-            candidates_data = {
-                "candidates": [
-                    {
-                        "path": c.absolute_path,
-                        "quality": c.quality,
-                        "rejection_reasons": c.rejection_reasons,
-                        "media_id": c.media_id,
-                        "episode_ids": c.episode_ids,
-                    }
-                    for c in inspection.candidates  # rejected too: their reasons are the record
-                ]
-            }
-            await self._update_progress(stage_run_id, candidates_data)
-
-        return StageResult(StageRunStatus.SUCCEEDED)
-
     async def _stage_import(self, job: Any, stage_run_id: str) -> StageResult:
         """Submit import to library via Library Adapter."""
         from app.database.models import SourceItem
@@ -651,7 +528,7 @@ class JobRunner:
             match_row_result = await session.execute(
                 select(MediaMatchModel).where(MediaMatchModel.source_item_id == job.source_item_id)
             )
-            match = _import_match(match_row_result.scalar_one_or_none(), job, library)
+            match = import_match(match_row_result.scalar_one_or_none(), job, library)
             if not match:
                 return StageResult(
                     StageRunStatus.NEEDS_ATTENTION, "no_match", "No media match", False
@@ -671,7 +548,7 @@ class JobRunner:
 
             completed_dir = config.get("completed_directory", "/tmp")
             sanitized_title = sanitize_dirname(item_title_from_job(job))
-            ready_path = _library_path(
+            ready_path = library_path(
                 str(Path(completed_dir) / sanitized_title),
                 (library.options_json or {}).get("path_mappings"),
             )
@@ -801,32 +678,3 @@ class JobRunner:
                 .values(progress_json=progress)  # StageRun has no updated_at column
             )
             await session.commit()
-
-
-def _rejection_summary(inspection: Any, ready_path: str) -> str:
-    """Explain why nothing is importable, using the reasons the library gave per file."""
-    if not inspection.candidates:
-        return f"Library found no importable files at {ready_path}"
-    reasons = "; ".join(
-        f"{Path(c.absolute_path).name}: {', '.join(c.rejection_reasons)}"
-        for c in inspection.candidates
-    )
-    return f"All import candidates were rejected: {reasons}"
-
-
-def _library_path(path: str, mappings: list[dict] | None) -> str:
-    """Translate a local path into the path the library sees, e.g. Sonarr in a container:
-    D:\\Temp\\downloads\\tv\\X.mkv -> /downloads/tv/X.mkv for {local_prefix: D:\\Temp\\downloads,
-    library_prefix: /downloads}. Unmapped paths pass through unchanged."""
-    norm = path.replace("\\", "/")
-    for m in mappings or []:
-        local = (m.get("local_prefix") or "").replace("\\", "/").rstrip("/")
-        lib = (m.get("library_prefix") or "").rstrip("/")
-        if not local:
-            continue
-        head, rest = norm[: len(local)], norm[len(local) :]
-        if head.lower() == local.lower() and (not rest or rest.startswith("/")):
-            if "/" not in lib:  # Windows-style library prefix: keep backslashes
-                return lib + rest.replace("/", "\\")
-            return lib + rest
-    return path

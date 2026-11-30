@@ -1,5 +1,5 @@
 from app.domain.models import ImportCandidate, ImportInspection
-from app.jobs.runner import _rejection_summary
+from app.jobs.stages.inspect_import import InspectImportStage
 
 
 def test_lists_each_file_with_its_reasons():
@@ -13,13 +13,13 @@ def test_lists_each_file_with_its_reasons():
         ],
         all_rejected=True,
     )
-    assert _rejection_summary(inspection, "/downloads/completed/tv") == (
+    assert InspectImportStage.rejection_summary(inspection, "/downloads/completed/tv") == (
         "All import candidates were rejected: Show.S01E01.mkv: Not enough free space"
     )
 
 
 def test_no_candidates_names_the_path():
     inspection = ImportInspection(candidates=[], all_rejected=True)
-    assert _rejection_summary(inspection, "/downloads/x") == (
+    assert InspectImportStage.rejection_summary(inspection, "/downloads/x") == (
         "Library found no importable files at /downloads/x"
     )
