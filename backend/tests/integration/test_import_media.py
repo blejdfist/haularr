@@ -9,6 +9,7 @@ Acceptance criteria:
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from unittest.mock import AsyncMock
 
 import pytest
 from app.domain.models import (
@@ -20,6 +21,17 @@ from app.domain.models import (
     MediaType,
 )
 from app.processing.import_media import run_import_stage
+
+ONE_FILE = ImportInspection(
+    candidates=[
+        ImportCandidate(
+            relative_path="/path/file.mkv",
+            absolute_path="/path/file.mkv",
+            rejection_reasons=[],
+        ),
+    ],
+    all_rejected=False,
+)
 
 
 class FakeLibraryAdapter:
@@ -149,19 +161,8 @@ async def test_import_pending():
     """Import that is still in progress returns pending=True."""
     match = MediaMatch(media_type=MediaType.SERIES, catalog_id=1, title="Test Show")
 
-    inspection = ImportInspection(
-        candidates=[
-            ImportCandidate(
-                relative_path="/path/file.mkv",
-                absolute_path="/path/file.mkv",
-                rejection_reasons=[],
-            ),
-        ],
-        all_rejected=False,
-    )
-
     adapter = FakeLibraryAdapter(
-        inspection=inspection,
+        inspection=ONE_FILE,
         outcome=ImportOutcome(
             success=False,
             details={"pending": True, "command_status": "running"},
@@ -173,6 +174,42 @@ async def test_import_pending():
     assert not result.success
     assert result.pending is True
     assert "progress" in result.error.lower()
+
+
+@pytest.mark.parametrize(("last_status", "pending"), [("completed", False), ("started", True)])
+async def test_import_timeout_starts_when_command_leaves_queue(last_status, pending):
+    statuses = iter(["queued", last_status])
+
+    class Adapter(FakeLibraryAdapter):
+        async def reconcile_import(self, operation, match):
+            status = next(statuses)
+            done = status == "completed"
+            return ImportOutcome(
+                success=done, details={"command_status": status, "pending": not done}
+            )
+
+    match = MediaMatch(media_type=MediaType.SERIES, catalog_id=1, title="Test Show")
+    result = await run_import_stage(Adapter(inspection=ONE_FILE), "/path", match, timeout=0)
+
+    assert (result.success, result.pending) == (not pending, pending)
+
+
+@pytest.mark.parametrize(("failed_requests", "success"), [(4, True), (5, False)])
+async def test_import_survives_a_few_failed_status_requests(monkeypatch, failed_requests, success):
+    monkeypatch.setattr("asyncio.sleep", AsyncMock())
+    outcomes = iter(
+        [ImportOutcome(success=False, details={"error": "timeout"})] * failed_requests
+        + [ImportOutcome(success=True, details={"command_status": "completed"})]
+    )
+
+    class Adapter(FakeLibraryAdapter):
+        async def reconcile_import(self, operation, match):
+            return next(outcomes)
+
+    match = MediaMatch(media_type=MediaType.SERIES, catalog_id=1, title="Test Show")
+    result = await run_import_stage(Adapter(inspection=ONE_FILE), "/path", match)
+
+    assert result.success is success
 
 
 @pytest.mark.asyncio

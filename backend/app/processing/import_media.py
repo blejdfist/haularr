@@ -44,6 +44,7 @@ async def run_import_stage(
         library_adapter: LibraryAdapter instance
         ready_path: Path B directory with prepared files
         match: MediaMatch from classification
+        timeout: Seconds to wait once the command has left the library's queue
         download_id: Source torrent infohash, when known
 
     Returns ImportProcessResult.
@@ -87,15 +88,33 @@ async def run_import_stage(
 
     # Step 3: Reconcile. The Arr command is queued at first; wait for it here, since a
     # retry of this stage would re-inspect a folder the Arr has already moved files out of.
-    deadline = asyncio.get_running_loop().time() + timeout
+    # The Arr runs imports one at a time, so time spent queued doesn't count.
+    deadline = None
+    failures = 0  # status requests that failed in a row
     while True:
         try:
             outcome = await library_adapter.reconcile_import(operation, match)
+            # The adapters report a failed status request as an error without a status.
+            failed = "error" in outcome.details and "command_status" not in outcome.details
+            error = outcome.details.get("error")
         except Exception as e:
-            result.error = f"Reconcile failed: {e}"
-            return result
-        if not outcome.details.get("pending") or asyncio.get_running_loop().time() >= deadline:
-            break
+            failed, error = True, e
+        if failed:
+            # One blip must not end a long wait: a retry would submit the import again.
+            failures += 1
+            if failures == 5:
+                result.error = f"Reconcile failed: {error}"
+                return result
+        else:
+            failures = 0
+            if not outcome.details.get("pending"):
+                break
+            if outcome.details.get("command_status") != "queued":
+                now = asyncio.get_running_loop().time()
+                if deadline is None:
+                    deadline = now + timeout
+                if now >= deadline:
+                    break
         await asyncio.sleep(2)
 
     if outcome.success:
