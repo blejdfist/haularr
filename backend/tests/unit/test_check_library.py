@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from datetime import UTC
 
+import httpx
 import pytest
-from app.database.models import Job, SourceLabelRule
-from app.database.session import get_session_factory
+import respx
+from app.database.models import Job, LibraryInstance, SourceLabelRule
+from app.database.session import get_engine, get_session_factory
 from app.domain.models import StageRunStatus
 
 from tests.unit.test_waiting_fetch import _get, _job
@@ -225,3 +227,38 @@ async def test_check_library_records_how_the_library_parsed_it(app, settings, mo
         "year": 2021,
         "quality": "Bluray-480p",
     }
+
+
+@pytest.mark.parametrize("stage", ["check_library", "inspect_import"])
+@respx.mock
+async def test_no_database_connection_is_held_during_library_calls(app, settings, stage):
+    """Any number of these stages run at once, so a waiting one must not hold a connection."""
+    from app.jobs.runner import JobRunner
+
+    job_id = await _gated_job(settings)
+    async with get_session_factory(settings)() as session:
+        library = LibraryInstance(
+            name="Library", adapter_type="radarr", base_url="http://arr", api_key_secret_ref="key"
+        )
+        session.add(library)
+        await session.flush()
+        job = await session.get_one(Job, job_id)
+        job.stage = stage
+        job.config_snapshot_json = {
+            **job.config_snapshot_json,
+            "library_instance_id": library.id,
+            "skip_library": stage == "inspect_import",  # no stored match needed
+        }
+        (await session.get_one(SourceLabelRule, job.rule_id)).library_instance_id = library.id
+        await session.commit()
+    held = []
+
+    def answer(request):
+        held.append(get_engine(settings).pool.checkedout())  # ty: ignore[missing-attribute]
+        return httpx.Response(200, json=[])
+
+    respx.route(host="arr").mock(side_effect=answer)
+
+    await JobRunner(settings, job_id, stage, "tok").execute()
+
+    assert held and set(held) == {0}

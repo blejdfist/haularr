@@ -235,6 +235,7 @@ class JobRunner:
                 if rule.library_instance_id
                 else None
             )
+            await session.commit()  # frees the connection while the library is asked
             eligibility = await classification.classify_item(
                 session, item, rule, library, self._get_master_key()
             )
@@ -776,6 +777,7 @@ class JobRunner:
                 (library.options_json or {}).get("path_mappings"),
             )
 
+            await session.commit()  # frees the connection while the library is asked
             try:
                 inspection = await adapter.inspect_import(ready_path, match)
             except Exception as e:
@@ -818,7 +820,6 @@ class JobRunner:
                 ]
             }
             await self._update_progress(stage_run_id, candidates_data)
-            await session.commit()
 
         return StageResult(StageRunStatus.SUCCEEDED)
 
@@ -878,42 +879,44 @@ class JobRunner:
             # torrent download IDs in uppercase; manual imports otherwise lose the link.
             item = await session.get(SourceItem, job.source_item_id)
             download_id = item.infohash.upper() if item and item.infohash else None
-            result = await run_import_stage(adapter, ready_path, match, download_id=download_id)
 
-            await self._update_progress(
-                stage_run_id,
-                {
-                    "imported": result.imported_paths,
-                    "rejected": result.rejected_paths,
-                    "skipped": result.skipped_paths,
-                    "pending": result.pending,
-                },
+        # Outside the session: the wait is long and must not hold a database connection.
+        result = await run_import_stage(adapter, ready_path, match, download_id=download_id)
+
+        await self._update_progress(
+            stage_run_id,
+            {
+                "imported": result.imported_paths,
+                "rejected": result.rejected_paths,
+                "skipped": result.skipped_paths,
+                "pending": result.pending,
+            },
+        )
+
+        if result.pending:
+            return StageResult(
+                StageRunStatus.FAILED,
+                "import_pending",
+                result.error,
+                True,
+            )
+        if result.partial:
+            # Not retryable: a re-inspect would see only the rejected files.
+            return StageResult(
+                StageRunStatus.NEEDS_ATTENTION,
+                "import_partial",
+                result.error,
+                False,
+            )
+        if not result.success:
+            return StageResult(
+                StageRunStatus.FAILED,
+                "import_failed",
+                result.error,
+                True,
             )
 
-            if result.pending:
-                return StageResult(
-                    StageRunStatus.FAILED,
-                    "import_pending",
-                    result.error,
-                    True,
-                )
-            if result.partial:
-                # Not retryable: a re-inspect would see only the rejected files.
-                return StageResult(
-                    StageRunStatus.NEEDS_ATTENTION,
-                    "import_partial",
-                    result.error,
-                    False,
-                )
-            if not result.success:
-                return StageResult(
-                    StageRunStatus.FAILED,
-                    "import_failed",
-                    result.error,
-                    True,
-                )
-
-            return StageResult(StageRunStatus.SUCCEEDED)
+        return StageResult(StageRunStatus.SUCCEEDED)
 
     async def _stage_cleanup(self, job: Any, stage_run_id: str) -> StageResult:
         """Clean up temporary files safely."""

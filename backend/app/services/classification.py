@@ -46,10 +46,6 @@ async def classify_item(
     """
     item_repo = SourceItemRepository(session)
 
-    # Update status to classifying
-    await item_repo.update(item.id, last_eligibility=EligibilityStatus.CLASSIFYING.value)
-    await session.flush()
-
     # If source not completed, mark and exit
     if item.source_status not in ("completed", "stopped"):
         status = EligibilityStatus.WAITING_SOURCE_COMPLETION.value
