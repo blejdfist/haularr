@@ -21,12 +21,14 @@ class ImportStage(Stage):
         async with get_session_factory(self.settings)() as session:
             library = await LibraryRepository(session).get(library_id)
             if not library:
-                return self.library_not_found()
+                return StageResult(
+                    Stage.Status.NEEDS_ATTENTION, Reason.MISSING, "Library not found"
+                )
             match = await expected_match(session, self.job, library)
             download_id = await self.torrent_download_id(session)
         # Outside the session: the wait is long and must not hold a database connection.
         if not match:
-            return self.no_match()
+            return StageResult(Stage.Status.NEEDS_ATTENTION, Reason.REJECTED, "No media match")
         result = await run_import_stage(
             library_adapter(self.settings, library),
             library_ready_path(self.job, library),
@@ -51,12 +53,6 @@ class ImportStage(Stage):
                 "pending": result.pending,
             }
         )
-
-    def library_not_found(self) -> StageResult:
-        return StageResult(Stage.Status.NEEDS_ATTENTION, Reason.MISSING, "Library not found")
-
-    def no_match(self) -> StageResult:
-        return StageResult(Stage.Status.NEEDS_ATTENTION, Reason.REJECTED, "No media match")
 
     def verdict(self, result: ImportProcessResult) -> StageResult:
         if result.pending:

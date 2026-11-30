@@ -19,7 +19,9 @@ class MoveStage(Stage):
             downloaded=self.downloaded_files(),
         )
         await self.report_published(result)
-        return self.verdict(result)
+        if not result.success:
+            return StageResult(Stage.Status.FAILED, Reason.ERROR, result.error)
+        return StageResult(Stage.Status.SUCCEEDED)
 
     def downloaded_files(self) -> set[str]:
         """What the transfer fetched, so publish_item can tell it from what was extracted."""
@@ -29,8 +31,3 @@ class MoveStage(Stage):
         await self.report(
             {"published_path": result.published_path, "files": result.published_files}
         )
-
-    def verdict(self, result: PublicationResult) -> StageResult:
-        if not result.success:
-            return StageResult(Stage.Status.FAILED, Reason.ERROR, result.error)
-        return StageResult(Stage.Status.SUCCEEDED)

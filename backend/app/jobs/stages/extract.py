@@ -40,7 +40,8 @@ class ExtractStage(Stage):
 
     async def run(self) -> StageResult:
         if not self.item_path.exists():
-            return self.missing_item()
+            detail = f"Downloaded item not found: {plain_path(self.item_path)}"
+            return StageResult(Stage.Status.NEEDS_ATTENTION, Reason.MISSING, detail)
         if self.item_path.is_file():
             return StageResult(Stage.Status.SKIPPED)
         await remove_stale_staging(self.item_path)  # leftovers of a crashed extraction
@@ -53,10 +54,6 @@ class ExtractStage(Stage):
             return failure
         await self.report_done()
         return StageResult(Stage.Status.SUCCEEDED)
-
-    def missing_item(self) -> StageResult:
-        detail = f"Downloaded item not found: {plain_path(self.item_path)}"
-        return StageResult(Stage.Status.NEEDS_ATTENTION, Reason.MISSING, detail)
 
     async def measure_item(self) -> None:
         """Note what was downloaded, to size the progress and spot what unpacking adds."""

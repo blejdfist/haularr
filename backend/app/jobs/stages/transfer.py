@@ -60,7 +60,10 @@ class TransferStage(Stage):
             # Snapshot may predate the fetch config; resolve it live like discovery does
             transfer_id = await self.live_transfer_id()
         if not transfer_id:
-            return self.no_transfer_config()
+            # Saving the fetch config requeues the job.
+            return StageResult(
+                Stage.Status.BLOCKED, Reason.NOT_CONFIGURED, "Done on seedbox — no fetch configured"
+            )
         if failure := await self.load_records(transfer_id):
             return failure
         if failure := await self.fetch_manifest():
@@ -84,12 +87,6 @@ class TransferStage(Stage):
             source_id = self.job.config_snapshot_json.get("source_id")
             source = await session.get(SourceInstance, source_id) if source_id else None
             return source.default_transfer_id if source else None
-
-    def no_transfer_config(self) -> StageResult:
-        # Saving the fetch config requeues the job.
-        return StageResult(
-            Stage.Status.BLOCKED, Reason.NOT_CONFIGURED, "Done on seedbox — no fetch configured"
-        )
 
     async def load_records(self, transfer_id: str) -> StageResult | None:
         """The source item, its source and the transfer with its endpoints."""

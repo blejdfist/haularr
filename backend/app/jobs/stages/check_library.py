@@ -39,7 +39,9 @@ class CheckLibraryStage(Stage):
             return StageResult(Stage.Status.SUCCEEDED)
         check = await self.ask_library()
         if not check:
-            return self.item_not_found()
+            return StageResult(
+                Stage.Status.NEEDS_ATTENTION, Reason.MISSING, "Source item or tag rule not found"
+            )
         await self.report({"eligibility": check.eligibility, **check.summary})
         return self.verdict(check)
 
@@ -117,11 +119,6 @@ class CheckLibraryStage(Stage):
             "confidence": match.confidence,
             "parsed": {k: v for k, v in parsed.items() if v not in (None, "", [])},
         }
-
-    def item_not_found(self) -> StageResult:
-        return StageResult(
-            Stage.Status.NEEDS_ATTENTION, Reason.MISSING, "Source item or tag rule not found"
-        )
 
     def verdict(self, check: LibraryCheck) -> StageResult:
         match check.eligibility:

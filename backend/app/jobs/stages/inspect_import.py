@@ -19,20 +19,27 @@ class InspectImportStage(Stage):
         async with get_session_factory(self.settings)() as session:
             library = await LibraryRepository(session).get(library_id)
             if not library:
-                return self.library_not_found()
+                return StageResult(
+                    Stage.Status.NEEDS_ATTENTION, Reason.MISSING, "Library instance not found"
+                )
             match = await expected_match(session, self.job, library)
         # The session is closed: no database connection is held while the library is asked.
         if not match:
-            return self.no_match()
+            return StageResult(
+                Stage.Status.NEEDS_ATTENTION,
+                Reason.REJECTED,
+                "No media match found for source item",
+            )
         adapter = library_adapter(self.settings, library)
         ready_path = library_ready_path(self.job, library)
         try:
             inspection = await adapter.inspect_import(ready_path, match)
         except Exception as e:
-            return self.inspect_failed(e)
+            return StageResult(Stage.Status.FAILED, Reason.ERROR, f"Library inspection failed: {e}")
         await self.report_counts(inspection)
         if inspection.all_rejected:
-            return self.all_rejected(inspection, ready_path)
+            detail = self.rejection_summary(inspection, ready_path)
+            return StageResult(Stage.Status.NEEDS_ATTENTION, Reason.REJECTED, detail)
         await self.report_candidates(inspection)
         return StageResult(Stage.Status.SUCCEEDED)
 
@@ -60,23 +67,6 @@ class InspectImportStage(Stage):
                 ]
             }
         )
-
-    def library_not_found(self) -> StageResult:
-        return StageResult(
-            Stage.Status.NEEDS_ATTENTION, Reason.MISSING, "Library instance not found"
-        )
-
-    def no_match(self) -> StageResult:
-        return StageResult(
-            Stage.Status.NEEDS_ATTENTION, Reason.REJECTED, "No media match found for source item"
-        )
-
-    def inspect_failed(self, error: Exception) -> StageResult:
-        return StageResult(Stage.Status.FAILED, Reason.ERROR, f"Library inspection failed: {error}")
-
-    def all_rejected(self, inspection: ImportInspection, ready_path: str) -> StageResult:
-        detail = self.rejection_summary(inspection, ready_path)
-        return StageResult(Stage.Status.NEEDS_ATTENTION, Reason.REJECTED, detail)
 
     @staticmethod
     def rejection_summary(inspection: ImportInspection, ready_path: str) -> str:

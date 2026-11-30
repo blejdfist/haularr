@@ -21,17 +21,14 @@ class VerifyStage(Stage):
 
     async def run(self) -> StageResult:
         if not self.item_path.exists():
-            return self.missing_item()
+            detail = f"Downloaded item not found: {plain_path(self.item_path)}"
+            return StageResult(Stage.Status.NEEDS_ATTENTION, Reason.MISSING, detail)
         sfv = await load_sfv(self.item_path)
         files = self.files()
         await self.report_checking(files)
         result = await verify_files(self.item_path.parent, files, sfv or None)
         await self.report_outcome(result)
         return self.verdict(result)
-
-    def missing_item(self) -> StageResult:
-        detail = f"Downloaded item not found: {plain_path(self.item_path)}"
-        return StageResult(Stage.Status.NEEDS_ATTENTION, Reason.MISSING, detail)
 
     def files(self) -> list[dict[str, Any]]:
         """The job's files as verify_files expects them."""
