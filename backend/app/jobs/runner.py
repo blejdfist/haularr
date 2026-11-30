@@ -11,7 +11,7 @@ import asyncio
 import json
 import logging
 import os
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -28,6 +28,8 @@ from app.domain.models import (
     StageRunStatus,
     TransferStatus,
 )
+from app.jobs.stages.base import Stage, StageResult, item_title_from_job, job_item_path
+from app.jobs.stages.verify import VerifyStage
 from app.logging_buffer import job_name
 from app.processing.cleanup import sanitize_dirname
 from app.processing.publication import long_path, plain_path
@@ -35,23 +37,13 @@ from app.security import decrypt_secret
 from app.settings import Settings
 from app.task_runner import pools
 from app.task_runner import runner as task_runner
+from app.tasks.runner import Pool
 
 logger = logging.getLogger(__name__)
 
 
 def _utcnow() -> datetime:
     return datetime.now(UTC)
-
-
-@dataclass
-class StageResult:
-    """Result of running a single stage."""
-
-    status: StageRunStatus
-    error_code: str = ""
-    error_detail: str = ""
-    retryable: bool = True
-    progress: dict[str, Any] | None = None
 
 
 # Library verdicts that stop the job at check_library: (error_code, detail). The scheduler
@@ -61,6 +53,10 @@ _LIBRARY_VERDICTS = {
     EligibilityStatus.ALREADY_AVAILABLE.value: ("already_available", "Already in library"),
     EligibilityStatus.NEEDS_REVIEW.value: ("needs_review", "Library needs review"),
 }
+
+_STAGE_CLASSES: dict[str, type[Stage]] = {JobStage.VERIFY.value: VerifyStage}
+
+StageCall = Callable[[Any, str], Awaitable[StageResult]]
 
 
 def _import_match(match_row: Any, job: Any, library: Any) -> Any:
@@ -99,13 +95,12 @@ class JobRunner:
         None: the job was no longer waiting for this claim when its turn came (paused,
         cancelled or claimed again), so nothing ran.
         """
-        handler = self._get_stage_handler()
-        pool = getattr(handler, "pool", None)
+        pool, call = self._get_stage_handler()
         self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
         try:
             if pool:
-                return await task_runner.run(pool, self._run_stage, handler.inline)
-            return await self._run_stage(handler)
+                return await task_runner.run(pool, self._run_stage, call)
+            return await self._run_stage(call)
         finally:
             self._heartbeat_task.cancel()
             try:
@@ -113,7 +108,7 @@ class JobRunner:
             except asyncio.CancelledError:
                 pass
 
-    async def _run_stage(self, handler: Any) -> StageResult | None:
+    async def _run_stage(self, call: StageCall) -> StageResult | None:
         """Mark the waiting job running and call the stage, recording the run."""
         async with get_session_factory(self.settings)() as session:
             # Write first: SQLite refuses a read-then-write transaction beside another writer.
@@ -144,7 +139,7 @@ class JobRunner:
             await session.commit()
 
         try:
-            result = await handler(job, stage_run.id)
+            result = await call(job, stage_run.id)
             await self._close_run(
                 stage_run.id, result.status.value, result.error_code, result.error_detail
             )
@@ -178,19 +173,27 @@ class JobRunner:
             )
             await session.commit()
 
-    def _get_stage_handler(self) -> Any:
+    def _get_stage_handler(self) -> tuple[Pool | None, StageCall]:
         """Return the handler function for the current stage."""
+        stage_class = _STAGE_CLASSES.get(self.stage)
+        if stage_class:
+
+            async def run_class(job: Any, stage_run_id: str) -> StageResult:
+                return await stage_class(self.settings, job, stage_run_id).run()
+
+            return stage_class.pool, run_class
         handlers = {
             JobStage.CHECK_LIBRARY.value: self._stage_check_library,
             JobStage.TRANSFER.value: self._stage_transfer,
-            JobStage.VERIFY.value: self._stage_verify,
             JobStage.EXTRACT.value: self._stage_extract,
             JobStage.MOVE.value: self._stage_move,
             JobStage.INSPECT_IMPORT.value: self._stage_inspect_import,
             JobStage.IMPORT.value: self._stage_import,
             JobStage.CLEANUP.value: self._stage_cleanup,
         }
-        return handlers.get(self.stage, self._stage_unknown)
+        handler: Any = handlers.get(self.stage, self._stage_unknown)
+        pool = getattr(handler, "pool", None)
+        return pool, handler.inline if pool else handler
 
     # -----------------------------------------------------------------------
     # Stage implementations
@@ -567,71 +570,6 @@ class JobRunner:
         return bytes_done
 
     @task_runner.task(pool=pools.background)
-    async def _stage_verify(self, job: Any, stage_run_id: str) -> StageResult:
-        """Verify transferred files (SFV CRC32 check, size check)."""
-        from app.processing.verification import load_sfv, verify_files
-
-        item = long_path(_item_path(job))
-        if not item.exists():
-            return StageResult(
-                StageRunStatus.NEEDS_ATTENTION,
-                "no_files",
-                f"Downloaded item not found: {plain_path(item)}",
-                False,
-            )
-
-        sfv_entries = await load_sfv(item)
-
-        # Build job_files list from DB
-        job_files = [
-            {
-                "remote_relpath": f.remote_relpath,
-                "size_bytes": f.size_bytes,
-                "local_relpath": f.local_relpath or f.remote_relpath,
-            }
-            for f in job.job_files
-        ]
-
-        # Show what's being checked while it runs: CRC32 of a big pack takes minutes.
-        await self._update_progress(
-            stage_run_id,
-            {
-                "files": [{"path": f["remote_relpath"], "result": "checking"} for f in job_files],
-            },
-        )
-        result = await verify_files(item.parent, job_files, sfv_entries or None)
-
-        outcome = {p: ("crc32 ok", "") for p in result.verified}
-        outcome |= {p: ("size ok", "") for p in result.size_only}
-        outcome |= {p: ("failed", why) for p, why in result.failed}
-        outcome |= {p: ("missing", "") for p in result.missing}
-        await self._update_progress(
-            stage_run_id,
-            {
-                "checks": result.checks_performed,
-                "files": [{"path": p, "result": r, "detail": d} for p, (r, d) in outcome.items()],
-            },
-        )
-
-        if result.failed:
-            return StageResult(
-                StageRunStatus.FAILED,
-                "verification_failed",
-                f"Verification failed: {len(result.failed)} files failed ({'; '.join(f[0] for f in result.failed[:3])})",
-                True,
-            )
-
-        if result.missing:
-            return StageResult(
-                StageRunStatus.FAILED,
-                "files_missing",
-                f"Missing files: {', '.join(result.missing[:3])}",
-                True,
-            )
-
-        return StageResult(StageRunStatus.SUCCEEDED)
-
-    @task_runner.task(pool=pools.background)
     async def _stage_extract(self, job: Any, stage_run_id: str) -> StageResult:
         """Extract archives (ZIP, RAR, multipart RAR) safely."""
         from app.processing.extraction import (
@@ -642,7 +580,7 @@ class JobRunner:
             snapshot_files,
         )
 
-        local_dir = long_path(_item_path(job))
+        local_dir = long_path(job_item_path(job))
         if not local_dir.exists():
             return StageResult(
                 StageRunStatus.FAILED,
@@ -722,7 +660,7 @@ class JobRunner:
         from app.processing.publication import publish_item
 
         result = await publish_item(
-            _item_path(job),
+            job_item_path(job),
             job.config_snapshot_json.get("completed_directory", "/tmp"),
             downloaded={f.local_relpath or f.remote_relpath for f in job.job_files},
         )
@@ -1168,14 +1106,3 @@ def _library_path(path: str, mappings: list[dict] | None) -> str:
                 return lib + rest.replace("/", "\\")
             return lib + rest
     return path
-
-
-def _item_path(job: Any) -> Path:
-    """The item as downloaded into the in-progress folder: one file or one folder."""
-    temp_dir = job.config_snapshot_json.get("temporary_directory", "/tmp")
-    return Path(temp_dir) / sanitize_dirname(item_title_from_job(job))
-
-
-def item_title_from_job(job: Any) -> str:
-    """Extract title from job's config snapshot or source item ID."""
-    return job.config_snapshot_json.get("title", "") or job.source_item_id

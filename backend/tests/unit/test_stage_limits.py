@@ -8,7 +8,8 @@ from app.domain.models import StageRunStatus
 from app.jobs.recovery import Recovery
 from app.jobs.runner import JobRunner, StageResult
 from app.jobs.scheduler import JobScheduler
-from app.task_runner import pools, runner
+from app.jobs.stages.verify import VerifyStage
+from app.task_runner import pools
 from sqlalchemy import text
 
 from tests.unit.test_waiting_fetch import _get, _job
@@ -38,12 +39,11 @@ async def test_scheduler_claims_every_queued_job(app, settings, monkeypatch):
 async def test_job_waits_for_a_slot_and_a_paused_one_never_starts(app, settings, monkeypatch):
     gate = asyncio.Event()
 
-    @runner.task(pool=pools.background)
-    async def hold(self, job, run_id):
+    async def hold(self):
         await gate.wait()
         return StageResult(StageRunStatus.SUCCEEDED)
 
-    monkeypatch.setattr(JobRunner, "_stage_verify", hold)
+    monkeypatch.setattr(VerifyStage, "run", hold)
     _, first = await _job(settings, "waiting", source_name="a")
     _, second = await _job(settings, "waiting", source_name="b")
     assert await JobRunner(settings, first, "verify", "old claim").execute() is None
