@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 from app.domain.models import StageRunStatus
-from app.jobs.stages.base import Stage, StageResult, job_item_path
-from app.processing.publication import long_path, plain_path
+from app.jobs.stages.base import Stage, StageResult
+from app.jobs.stages.helpers import downloaded_item_path
+from app.processing.publication import plain_path
 from app.processing.verification import VerificationResult, load_sfv, verify_files
 from app.task_runner import pools
 
 
 class VerifyStage(Stage):
     pool = pools.background
+
+    def __init__(self, *args: Any) -> None:
+        super().__init__(*args)
+        self.item_path = downloaded_item_path(self.job)
 
     async def run(self) -> StageResult:
         if not self.item_path.exists():
@@ -24,10 +28,6 @@ class VerifyStage(Stage):
         result = await verify_files(self.item_path.parent, files, sfv or None)
         await self.report_outcome(result)
         return self.verdict(result)
-
-    @property
-    def item_path(self) -> Path:
-        return long_path(job_item_path(self.job))
 
     def missing_item(self) -> StageResult:
         return StageResult(

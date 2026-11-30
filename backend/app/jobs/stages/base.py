@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, ClassVar
 
 from sqlalchemy import update
@@ -11,7 +10,6 @@ from sqlalchemy import update
 from app.database.models import StageRun
 from app.database.session import get_session_factory
 from app.domain.models import StageRunStatus
-from app.processing.cleanup import sanitize_dirname
 from app.settings import Settings
 from app.tasks.runner import Pool
 
@@ -25,17 +23,6 @@ class StageResult:
     error_detail: str = ""
     retryable: bool = True
     progress: dict[str, Any] | None = None
-
-
-def item_title_from_job(job: Any) -> str:
-    """Extract title from job's config snapshot or source item ID."""
-    return job.config_snapshot_json.get("title", "") or job.source_item_id
-
-
-def job_item_path(job: Any) -> Path:
-    """The item as downloaded into the in-progress folder: one file or one folder."""
-    temp_dir = job.config_snapshot_json.get("temporary_directory", "/tmp")
-    return Path(temp_dir) / sanitize_dirname(item_title_from_job(job))
 
 
 class Stage:

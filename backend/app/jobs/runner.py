@@ -28,7 +28,9 @@ from app.domain.models import (
     StageRunStatus,
     TransferStatus,
 )
-from app.jobs.stages.base import Stage, StageResult, item_title_from_job, job_item_path
+from app.jobs.stages.base import Stage, StageResult
+from app.jobs.stages.extract import ExtractStage
+from app.jobs.stages.helpers import item_title_from_job
 from app.jobs.stages.move import MoveStage
 from app.jobs.stages.verify import VerifyStage
 from app.logging_buffer import job_name
@@ -57,6 +59,7 @@ _LIBRARY_VERDICTS = {
 
 _STAGE_CLASSES: dict[str, type[Stage]] = {
     JobStage.VERIFY.value: VerifyStage,
+    JobStage.EXTRACT.value: ExtractStage,
     JobStage.MOVE.value: MoveStage,
 }
 
@@ -189,7 +192,6 @@ class JobRunner:
         handlers = {
             JobStage.CHECK_LIBRARY.value: self._stage_check_library,
             JobStage.TRANSFER.value: self._stage_transfer,
-            JobStage.EXTRACT.value: self._stage_extract,
             JobStage.INSPECT_IMPORT.value: self._stage_inspect_import,
             JobStage.IMPORT.value: self._stage_import,
             JobStage.CLEANUP.value: self._stage_cleanup,
@@ -571,91 +573,6 @@ class JobRunner:
             },
         )
         return bytes_done
-
-    @task_runner.task(pool=pools.background)
-    async def _stage_extract(self, job: Any, stage_run_id: str) -> StageResult:
-        """Extract archives (ZIP, RAR, multipart RAR) safely."""
-        from app.processing.extraction import (
-            archive_set_size,
-            extract_archive,
-            find_archives,
-            remove_stale_staging,
-            snapshot_files,
-        )
-
-        local_dir = long_path(job_item_path(job))
-        if not local_dir.exists():
-            return StageResult(
-                StageRunStatus.FAILED,
-                "no_files",
-                f"Downloaded item not found: {plain_path(local_dir)}",
-                False,
-            )
-        if local_dir.is_file():
-            return StageResult(StageRunStatus.SKIPPED)
-
-        await remove_stale_staging(local_dir)  # leftovers of a crashed extraction
-        archives = await find_archives(local_dir)
-        if not archives:
-            return StageResult(StageRunStatus.SKIPPED)
-
-        # Progress = each archive's percent, weighted by its size, vs the downloaded size.
-        # ponytail: assumes output ~ input (scene RARs are stored, not compressed); clamped to total.
-        before = await snapshot_files(local_dir)
-        total = sum(before.values()) or 1
-        finished = 0  # bytes of the archive sets already unpacked
-        size = 0  # bytes of the one being unpacked
-
-        # Per archive (first volume only): what came out of it. files is None while unpacking.
-        unpacked: list[dict[str, Any]] = []
-
-        def rel(f: Path) -> str:
-            return f.relative_to(local_dir).as_posix()
-
-        async def report(percent: int) -> None:
-            bytes_done = min(total, finished + percent * size // 100)
-            await self._update_progress(
-                stage_run_id,
-                {"bytes_done": bytes_done, "bytes_total": total, "archives": unpacked},
-            )
-
-        done: set[Path] = set()
-        seen = set(before)
-        # Rounds: an archive can hold archives (subs .rar holding a vobsub .sub .rar).
-        for _ in range(3):  # ponytail: 3 levels of nesting; scene releases use 2
-            for archive in archives:
-                done.add(archive)
-                entry: dict[str, Any] = {"archive": rel(archive), "files": None}
-                unpacked.append(entry)
-                size = archive_set_size(archive, before)
-                # Next to the archive, in place: a pack of releases keeps one folder per
-                # release, and publish moves only the files that weren't downloaded.
-                result = await extract_archive(archive, archive.parent).watch(report, every=2)
-                if not result.success:
-                    await self._update_progress(stage_run_id, {"archives": unpacked})
-                    return StageResult(
-                        StageRunStatus.NEEDS_ATTENTION,
-                        "extraction_failed",
-                        f"{archive.name}: {result.error}",
-                        not result.success,  # Some extraction errors are retryable
-                    )
-                finished += size
-                new = set(await snapshot_files(local_dir)) - seen
-                seen |= new
-                entry["files"] = sorted(rel(f) for f in new)
-            archives = [a for a in await find_archives(local_dir) if a not in done]
-            if not archives:
-                break
-
-        await self._update_progress(
-            stage_run_id,
-            {
-                "bytes_done": total,
-                "bytes_total": total,
-                "archives": unpacked,
-            },
-        )
-        return StageResult(StageRunStatus.SUCCEEDED)
 
     async def _stage_inspect_import(self, job: Any, stage_run_id: str) -> StageResult:
         """Inspect import candidates using Library Adapter."""
