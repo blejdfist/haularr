@@ -32,7 +32,7 @@ from app.database.repositories import (
     SourceRepository,
 )
 from app.database.session import get_session_factory
-from app.domain.models import EligibilityStatus, JobStage, JobStatus, OnboardingState
+from app.domain.models import EligibilityStatus, JobStage, JobStatus, OnboardingState, Reason
 from app.logging_buffer import named
 from app.services.jobs import create_job, item_complete, update_download
 from app.settings import Settings
@@ -234,7 +234,7 @@ class DiscoveryService:
                             )
                         ),
                         # Open jobs, plus ones an earlier build ended as skipped for this reason.
-                        Job.ended_at.is_(None) | (Job.error_code == "source_removed"),
+                        Job.ended_at.is_(None) | (Job.error_code == Reason.SOURCE_REMOVED),
                     )
                 )
             ).all()
@@ -245,7 +245,7 @@ class DiscoveryService:
                     continue
                 if job.stage == JobStage.SOURCE_DOWNLOAD and job.ended_at is None:
                     job.status = JobStatus.NEEDS_ATTENTION
-                    job.error_code = "source_removed"
+                    job.error_code = Reason.SOURCE_REMOVED
                     job.error_detail = "Removed from seedbox before it finished"
                     await repo.add_event(
                         job_id=job.id,

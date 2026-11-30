@@ -171,7 +171,7 @@ async def restart_job(job_id: str, session: SessionDep):
     from sqlalchemy import delete, update
 
     from app.database.models import JobFile, SourceItem, StageRun
-    from app.domain.models import JobStage
+    from app.domain.models import JobStage, Reason
     from app.services.jobs import initial_position, start_download_run
 
     repo = JobRepository(session)
@@ -202,7 +202,7 @@ async def restart_job(job_id: str, session: SessionDep):
         .where(StageRun.job_id == job_id, StageRun.status == Stage.Status.RUNNING)
         .values(
             status=Stage.Status.FAILED,
-            error_code="restarted",
+            error_code=Reason.INTERRUPTED,
             error_detail="Job restarted by user",
         )
     )

@@ -64,25 +64,25 @@ async def test_check_library_not_registered_parks(app, settings, verdict):
 async def test_check_library_already_available_skips(app, settings, verdict):
     verdict[0] = "already_available"
     job = await _run(settings, await _gated_job(settings))
-    assert job.status == "skipped"
+    assert (job.status, job.error_code) == ("skipped", "already_in_library")
     assert job.ended_at is not None
 
 
 async def test_check_library_needs_review_needs_attention(app, settings, verdict):
     verdict[0] = "needs_review"
     job = await _run(settings, await _gated_job(settings))
-    assert (job.status, job.error_code) == ("needs_attention", "needs_review")
+    assert (job.status, job.error_code) == ("needs_attention", "rejected")
 
 
 async def test_check_library_unreachable_retries(app, settings, verdict):
     verdict[0] = "waiting_library"
     job = await _run(settings, await _gated_job(settings))
-    assert (job.status, job.error_code) == ("retry_wait", "library_unreachable")
+    assert (job.status, job.error_code) == ("retry_wait", "unreachable")
 
 
 async def test_check_library_manual_rule_waits_for_approval(app, settings, verdict):
     job = await _run(settings, await _gated_job(settings, automatic=False))
-    assert (job.status, job.error_code) == ("waiting_approval", "awaiting_approval")
+    assert (job.status, job.error_code) == ("waiting_approval", "approval")
 
 
 async def test_check_library_approved_job_continues(app, settings, verdict):
@@ -91,7 +91,7 @@ async def test_check_library_approved_job_continues(app, settings, verdict):
 
 
 async def test_approve_requeues_waiting_job(auth_client, settings):
-    _, job_id = await _job(settings, "waiting_approval", error_code="awaiting_approval")
+    _, job_id = await _job(settings, "waiting_approval", error_code="approval")
     r = await auth_client.post(f"/api/v1/jobs/{job_id}/approve")
     assert r.status_code == 200, r.text
     job = await _get(settings, job_id)
@@ -160,7 +160,7 @@ async def test_skip_library_reopens_job_ended_as_already_in_library(auth_client,
     job_id = await _staged(settings, "check_library", "skipped")
     async with get_session_factory(settings)() as session:
         job = await session.get_one(Job, job_id)
-        job.error_code, job.ended_at = "already_available", datetime.now(UTC)
+        job.error_code, job.ended_at = "already_in_library", datetime.now(UTC)
         await session.commit()
     r = await auth_client.post(f"/api/v1/jobs/{job_id}/skip-library")
     assert r.status_code == 200, r.text

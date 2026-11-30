@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.domain.models import Reason
 from app.jobs.stages.base import Stage, StageResult
 from app.jobs.stages.helpers import completed_dir, item_title_from_job, temporary_dir
 from app.processing.cleanup import CleanupResult, cleanup_path_a, cleanup_path_b
@@ -17,12 +18,12 @@ class CleanupStage(Stage):
     async def run(self) -> StageResult:
         in_progress = await self.clean_in_progress()
         if not in_progress.success:
-            return self.failed("cleanup_a_failed", in_progress)
+            return self.cleanup_failed("in-progress", in_progress)
         # Recorded now: a cancel while the completed folder is cleaned must not lose it.
         await self.report(self.in_progress_summary(in_progress))
         completed = await self.clean_completed()
         if not completed.success and not completed.skipped_b:
-            return self.failed("cleanup_b_failed", completed)
+            return self.cleanup_failed("completed", completed)
         await self.report(self.in_progress_summary(in_progress) | self.completed_summary(completed))
         return StageResult(Stage.Status.SUCCEEDED)
 
@@ -57,6 +58,7 @@ class CleanupStage(Stage):
             "skipped_b": result.skipped_b,
         }
 
-    def failed(self, error_code: str, result: CleanupResult) -> StageResult:
-        # Not retryable: don't delete again without someone looking.
-        return StageResult(Stage.Status.NEEDS_ATTENTION, error_code, result.error, False)
+    def cleanup_failed(self, folder: str, result: CleanupResult) -> StageResult:
+        # Not retried: don't delete again without someone looking.
+        detail = f"Cleaning the {folder} folder failed: {result.error}"
+        return StageResult(Stage.Status.NEEDS_ATTENTION, Reason.ERROR, detail)

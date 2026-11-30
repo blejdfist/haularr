@@ -17,18 +17,10 @@ from app.database.models import (
     SourceLabelRule,
 )
 from app.database.session import get_session_factory
-from app.domain.models import EligibilityStatus
+from app.domain.models import EligibilityStatus, Reason
 from app.jobs.stages.base import Stage, StageResult
 from app.security import get_or_create_master_key
 from app.services import classification
-
-# Library verdicts that stop the job here: (error_code, detail). The scheduler turns the
-# first two into a waiting status / skipped (see scheduler._PARKED).
-_LIBRARY_VERDICTS = {
-    EligibilityStatus.NOT_REGISTERED: ("not_registered", "Not in library yet"),
-    EligibilityStatus.ALREADY_AVAILABLE: ("already_available", "Already in library"),
-    EligibilityStatus.NEEDS_REVIEW: ("needs_review", "Library needs review"),
-}
 
 
 @dataclass
@@ -128,22 +120,25 @@ class CheckLibraryStage(Stage):
 
     def item_not_found(self) -> StageResult:
         return StageResult(
-            Stage.Status.FAILED, "item_not_found", "Source item or tag rule not found", False
+            Stage.Status.NEEDS_ATTENTION, Reason.MISSING, "Source item or tag rule not found"
         )
 
     def verdict(self, check: LibraryCheck) -> StageResult:
-        if check.eligibility == EligibilityStatus.WAITING_LIBRARY:
-            return StageResult(
-                Stage.Status.FAILED, "library_unreachable", "Library unreachable", True
-            )
-        parked = _LIBRARY_VERDICTS.get(check.eligibility)
-        if parked:
-            return StageResult(Stage.Status.NEEDS_ATTENTION, *parked, False)
+        match check.eligibility:
+            case EligibilityStatus.WAITING_LIBRARY:
+                return StageResult(Stage.Status.FAILED, Reason.UNREACHABLE, "Library unreachable")
+            case EligibilityStatus.NOT_REGISTERED:
+                return StageResult(
+                    Stage.Status.BLOCKED, Reason.NOT_IN_LIBRARY, "Not in library yet"
+                )
+            case EligibilityStatus.ALREADY_AVAILABLE:
+                return StageResult(
+                    Stage.Status.STOPPED, Reason.ALREADY_IN_LIBRARY, "Already in library"
+                )
+            case EligibilityStatus.NEEDS_REVIEW:
+                return StageResult(
+                    Stage.Status.NEEDS_ATTENTION, Reason.REJECTED, "Library needs review"
+                )
         if not check.automatic and not self.job.config_snapshot_json.get("approved"):
-            return StageResult(
-                Stage.Status.NEEDS_ATTENTION,
-                "awaiting_approval",
-                "Waiting for you to start it",
-                False,
-            )
+            return StageResult(Stage.Status.BLOCKED, Reason.APPROVAL, "Waiting for you to start it")
         return StageResult(Stage.Status.SUCCEEDED)

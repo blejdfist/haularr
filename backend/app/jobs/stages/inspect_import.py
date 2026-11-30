@@ -6,7 +6,7 @@ from pathlib import Path
 
 from app.database.repositories import LibraryRepository
 from app.database.session import get_session_factory
-from app.domain.models import ImportInspection
+from app.domain.models import ImportInspection, Reason
 from app.jobs.stages.base import Stage, StageResult
 from app.jobs.stages.helpers import expected_match, library_adapter, library_ready_path
 
@@ -63,27 +63,20 @@ class InspectImportStage(Stage):
 
     def library_not_found(self) -> StageResult:
         return StageResult(
-            Stage.Status.FAILED, "library_not_found", "Library instance not found", False
+            Stage.Status.NEEDS_ATTENTION, Reason.MISSING, "Library instance not found"
         )
 
     def no_match(self) -> StageResult:
         return StageResult(
-            Stage.Status.NEEDS_ATTENTION,
-            "no_match",
-            "No media match found for source item",
-            False,
+            Stage.Status.NEEDS_ATTENTION, Reason.REJECTED, "No media match found for source item"
         )
 
     def inspect_failed(self, error: Exception) -> StageResult:
-        return StageResult(Stage.Status.FAILED, "inspect_failed", str(error), True)
+        return StageResult(Stage.Status.FAILED, Reason.ERROR, f"Library inspection failed: {error}")
 
     def all_rejected(self, inspection: ImportInspection, ready_path: str) -> StageResult:
-        return StageResult(
-            Stage.Status.NEEDS_ATTENTION,
-            "all_rejected",
-            self.rejection_summary(inspection, ready_path),
-            False,
-        )
+        detail = self.rejection_summary(inspection, ready_path)
+        return StageResult(Stage.Status.NEEDS_ATTENTION, Reason.REJECTED, detail)
 
     @staticmethod
     def rejection_summary(inspection: ImportInspection, ready_path: str) -> str:

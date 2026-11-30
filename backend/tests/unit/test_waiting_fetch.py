@@ -62,15 +62,15 @@ async def test_transfer_without_fetch_parks_waiting_transfer(app, settings):
 
     job = await _get(settings, job_id)
     assert job.status == "waiting_transfer"
-    assert job.error_code == "no_transfer_config"
+    assert job.error_code == "not_configured"
     assert job.error_detail == "Done on seedbox — no fetch configured"
     assert job.stage == "transfer"
 
 
 @pytest.mark.asyncio
 async def test_saving_fetch_resumes_waiting_jobs(auth_client, settings):
-    a, job_a = await _job(settings, "waiting_transfer", "A", "no_transfer_config")
-    _, job_b = await _job(settings, "waiting_transfer", "B", "no_transfer_config")
+    a, job_a = await _job(settings, "waiting_transfer", "A", "not_configured")
+    _, job_b = await _job(settings, "waiting_transfer", "B", "not_configured")
 
     r = await auth_client.patch(f"/api/v1/sources/{a}", json={"fetch": FETCH})
     assert r.status_code == 200, r.text
@@ -98,7 +98,7 @@ async def test_download_uses_fetch_saved_after_job_was_created(auth_client, sett
     await sched._run_job(job_id, "transfer", "tok")
 
     job = await _get(settings, job_id)
-    assert job.error_code != "no_transfer_config"
+    assert job.error_code != "not_configured"
     assert job.status != "waiting_transfer"
 
 
@@ -219,16 +219,3 @@ async def test_restart_runs_job_from_the_beginning(auth_client, settings):
             .scalars()
             .all()
         )
-
-
-@pytest.mark.asyncio
-async def test_parked_already_available_ends_job_skipped(app, settings):
-    from app.jobs.scheduler import JobScheduler
-
-    _, job_id = await _job(settings, "running")
-    await JobScheduler(settings)._transition_needs_attention(
-        job_id, "check_library", "already_available", "x"
-    )
-    job = await _get(settings, job_id)
-    assert job.status == "skipped"
-    assert job.ended_at is not None

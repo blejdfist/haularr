@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import SourceInstance, TransferEndpoint, TransferInstance
+from app.domain.models import Reason
 from app.security import decrypt_secret, encrypt_secret
 
 log = logging.getLogger(__name__)
@@ -88,7 +89,7 @@ async def resume_waiting_jobs(session: AsyncSession, source_id: str, transfer_id
         (
             await session.execute(
                 select(Job).where(
-                    Job.status == "waiting_transfer", Job.error_code == "no_transfer_config"
+                    Job.status == "waiting_transfer", Job.error_code == Reason.NOT_CONFIGURED
                 )
             )
         )

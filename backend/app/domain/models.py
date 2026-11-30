@@ -70,6 +70,22 @@ class JobStage(StrEnum):
     CLEANUP = "cleanup"
 
 
+class Reason(StrEnum):
+    """Why a stage or job is not simply getting on with it; shown in the UI."""
+
+    SOURCE_NOT_READY = "source_not_ready"
+    NOT_IN_LIBRARY = "not_in_library"
+    ALREADY_IN_LIBRARY = "already_in_library"
+    APPROVAL = "approval"
+    NOT_CONFIGURED = "not_configured"
+    UNREACHABLE = "unreachable"
+    MISSING = "missing"
+    SOURCE_REMOVED = "source_removed"
+    REJECTED = "rejected"
+    INTERRUPTED = "interrupted"
+    ERROR = "error"
+
+
 class MediaType(StrEnum):
     SERIES = "series"
     MOVIE = "movie"

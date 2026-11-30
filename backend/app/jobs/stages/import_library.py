@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.models import SourceItem
 from app.database.repositories import LibraryRepository
 from app.database.session import get_session_factory
+from app.domain.models import Reason
 from app.jobs.stages.base import Stage, StageResult
 from app.jobs.stages.helpers import expected_match, library_adapter, library_ready_path
 from app.processing.import_media import ImportProcessResult, run_import_stage
@@ -52,17 +53,20 @@ class ImportStage(Stage):
         )
 
     def library_not_found(self) -> StageResult:
-        return StageResult(Stage.Status.FAILED, "library_not_found", "Library not found", False)
+        return StageResult(Stage.Status.NEEDS_ATTENTION, Reason.MISSING, "Library not found")
 
     def no_match(self) -> StageResult:
-        return StageResult(Stage.Status.NEEDS_ATTENTION, "no_match", "No media match", False)
+        return StageResult(Stage.Status.NEEDS_ATTENTION, Reason.REJECTED, "No media match")
 
     def verdict(self, result: ImportProcessResult) -> StageResult:
         if result.pending:
-            return StageResult(Stage.Status.FAILED, "import_pending", result.error, True)
+            return StageResult(
+                Stage.Status.FAILED, Reason.ERROR, f"Import still pending: {result.error}"
+            )
         if result.partial:
-            # Not retryable: a re-inspect would see only the rejected files.
-            return StageResult(Stage.Status.NEEDS_ATTENTION, "import_partial", result.error, False)
+            # Not retried: a re-inspect would see only the rejected files.
+            detail = f"Imported only in part: {result.error}"
+            return StageResult(Stage.Status.NEEDS_ATTENTION, Reason.REJECTED, detail)
         if not result.success:
-            return StageResult(Stage.Status.FAILED, "import_failed", result.error, True)
+            return StageResult(Stage.Status.FAILED, Reason.ERROR, f"Import failed: {result.error}")
         return StageResult(Stage.Status.SUCCEEDED)

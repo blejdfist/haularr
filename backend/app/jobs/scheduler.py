@@ -11,12 +11,13 @@ import logging
 import random
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from app.database.repositories import JobRepository
 from app.database.session import get_session_factory
-from app.domain.models import JobStage, JobStatus
+from app.domain.models import JobStage, JobStatus, Reason
 from app.jobs.pipeline import WORKERS, next_stage
-from app.jobs.stages.base import Stage
+from app.jobs.stages.base import Stage, StageResult
 from app.settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -120,19 +121,7 @@ class JobScheduler:
                 return
             logger.info("Job %s stage %s completed: %s", runner.label, stage, result.status)
 
-            # Transition to next stage
-            if result.status == Stage.Status.SUCCEEDED:
-                await self._transition_success(job_id, stage)
-            elif result.status == Stage.Status.SKIPPED:
-                await self._transition_skipped(job_id, stage)
-            elif result.status == Stage.Status.FAILED:
-                await self._transition_failed(
-                    job_id, stage, result.error_code, result.error_detail, result.retryable
-                )
-            elif result.status == Stage.Status.NEEDS_ATTENTION:
-                await self._transition_needs_attention(
-                    job_id, stage, result.error_code, result.error_detail
-                )
+            await self._transition(job_id, stage, result)
 
         except asyncio.CancelledError:
             if not self._running:
@@ -147,9 +136,8 @@ class JobScheduler:
             await self._transition_cancelled(job_id, stage)
         except Exception:
             logger.exception("Job %s stage %s crashed", runner.label, stage)
-            await self._transition_failed(
-                job_id, stage, "unexpected_error", "Unhandled exception", False
-            )
+            crash = StageResult(Stage.Status.NEEDS_ATTENTION, Reason.ERROR, "Unhandled exception")
+            await self._transition(job_id, stage, crash)
         finally:
             self._active_jobs.pop(worker_token, None)
 
@@ -194,95 +182,66 @@ class JobScheduler:
                 )
             await session.commit()
 
-    async def _transition_skipped(self, job_id: str, stage: str) -> None:
-        """Skip optional stage and move to next."""
-        await self._transition_success(job_id, stage)  # Same logic
-
-    async def _transition_failed(
-        self, job_id: str, stage: str, error_code: str, error_detail: str, retryable: bool
-    ) -> None:
-        """Handle stage failure — retry or mark needs_attention."""
-        factory = get_session_factory(self.settings)
-        async with factory() as session:
+    async def _transition(self, job_id: str, stage: str, result: StageResult) -> None:
+        """Turn a stage's result into the job's next state."""
+        if result.status in (Stage.Status.SUCCEEDED, Stage.Status.SKIPPED):
+            await self._transition_success(job_id, stage)
+            return
+        async with get_session_factory(self.settings)() as session:
             repo = JobRepository(session)
-
-            # Get current job to check attempts
             job = await repo.get(job_id)
             if not job:
                 return
-
+            reason = result.reason
+            changes: dict[str, Any] = {}
+            details: dict[str, Any] = {"reason": reason}
+            severity, kind, message = "info", "stage.parked", result.detail
             attempts = job.attempts + 1
 
-            if retryable and attempts < self.settings.retry_limit:
+            if result.status == Stage.Status.STOPPED:
+                status = JobStatus.SKIPPED
+                changes["ended_at"] = _utcnow()
+            elif result.status == Stage.Status.BLOCKED:
+                assert result.reason
+                status = _BLOCKED[result.reason]
+            elif result.status == Stage.Status.FAILED and attempts < self.settings.retry_limit:
                 # Exponential backoff with jitter
                 backoff = min(2**attempts + random.uniform(0, 5), 300)
-                next_run = _utcnow() + timedelta(seconds=backoff)
-                await repo.update(
-                    job_id,
-                    status=JobStatus.RETRY_WAIT,
-                    attempts=attempts,
-                    next_run_at=next_run,
-                    worker_token=None,
-                    lease_expires_at=None,
-                    error_code=error_code,
-                    error_detail=error_detail,
-                )
-                await repo.add_event(
-                    job_id=job_id,
-                    severity="warning",
-                    kind="stage.retry",
-                    stage=stage,
-                    message=f"Stage {stage} failed: {error_detail}. Retry in {backoff:.0f}s (attempt {attempts})",
-                    details_json={"error_code": error_code, "backoff_seconds": backoff},
+                status = JobStatus.RETRY_WAIT
+                changes["attempts"] = attempts
+                changes["next_run_at"] = _utcnow() + timedelta(seconds=backoff)
+                details["backoff_seconds"] = backoff
+                severity, kind = "warning", "stage.retry"
+                message = (
+                    f"Stage {stage} failed: {result.detail}. "
+                    f"Retry in {backoff:.0f}s (attempt {attempts})"
                 )
             else:
-                # Max retries reached or not retryable
-                await repo.update(
-                    job_id,
-                    status=JobStatus.NEEDS_ATTENTION,
-                    error_code=error_code,
-                    error_detail=error_detail,
-                    worker_token=None,
-                    lease_expires_at=None,
-                )
-                await repo.add_event(
-                    job_id=job_id,
-                    severity="error",
-                    kind="stage.failed",
-                    stage=stage,
-                    message=f"Stage {stage} failed permanently: {error_detail}",
-                    details_json={"error_code": error_code},
-                )
-            await session.commit()
+                status = JobStatus.NEEDS_ATTENTION
+                severity = "error"
+                if result.status == Stage.Status.FAILED:  # no retries left
+                    kind = "stage.failed"
+                    message = f"Stage {stage} failed permanently: {result.detail}"
+                else:
+                    kind = "stage.needs_attention"
+                    message = f"Stage {stage} needs attention: {result.detail}"
 
-    async def _transition_needs_attention(
-        self, job_id: str, stage: str, error_code: str, error_detail: str
-    ) -> None:
-        """Mark job as needing attention."""
-        factory = get_session_factory(self.settings)
-        async with factory() as session:
-            repo = JobRepository(session)
-            # Some outcomes are not problems but places the job waits (or ends): see _PARKED.
-            parked = _PARKED.get(error_code)
-            status = parked or JobStatus.NEEDS_ATTENTION
             await repo.update(
                 job_id,
                 status=status,
-                error_code=error_code,
-                error_detail=error_detail,
+                error_code=reason,
+                error_detail=result.detail,
                 worker_token=None,
                 lease_expires_at=None,
-                **({"ended_at": _utcnow()} if status == JobStatus.SKIPPED else {}),
+                **changes,
             )
             await repo.add_event(
                 job_id=job_id,
-                severity="info" if parked else "error",
-                kind="stage.parked" if parked else "stage.needs_attention",
+                severity=severity,
+                kind=kind,
                 stage=stage,
-                message=error_detail
-                if parked
-                else f"Stage {stage} needs attention: {error_detail}",
-                details_json={"error_code": error_code},
+                message=message,
+                details_json=details,
             )
             await session.commit()
 
@@ -307,10 +266,9 @@ class JobScheduler:
             await session.commit()
 
 
-# Stage error codes that park the job in a waiting status (or end it) instead of needs_attention.
-_PARKED: dict[str, JobStatus] = {
-    "no_transfer_config": JobStatus.WAITING_TRANSFER,  # saving fetch config requeues it
-    "not_registered": JobStatus.WAITING_LIBRARY,  # discovery requeues it every scan
-    "awaiting_approval": JobStatus.WAITING_APPROVAL,  # POST /jobs/{id}/approve requeues it
-    "already_available": JobStatus.SKIPPED,
+# The waiting status for each reason a stage blocks on.
+_BLOCKED: dict[Reason, JobStatus] = {
+    Reason.NOT_CONFIGURED: JobStatus.WAITING_TRANSFER,  # saving fetch config requeues it
+    Reason.NOT_IN_LIBRARY: JobStatus.WAITING_LIBRARY,  # discovery requeues it every scan
+    Reason.APPROVAL: JobStatus.WAITING_APPROVAL,  # POST /jobs/{id}/approve requeues it
 }

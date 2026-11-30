@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from app.domain.models import Reason
 from app.jobs.stages.base import Stage, StageResult
 from app.jobs.stages.helpers import downloaded_item_path
 from app.processing.extraction import (
@@ -54,12 +55,8 @@ class ExtractStage(Stage):
         return StageResult(Stage.Status.SUCCEEDED)
 
     def missing_item(self) -> StageResult:
-        return StageResult(
-            Stage.Status.FAILED,
-            "no_files",
-            f"Downloaded item not found: {plain_path(self.item_path)}",
-            False,
-        )
+        detail = f"Downloaded item not found: {plain_path(self.item_path)}"
+        return StageResult(Stage.Status.NEEDS_ATTENTION, Reason.MISSING, detail)
 
     async def measure_item(self) -> None:
         """Note what was downloaded, to size the progress and spot what unpacking adds."""
@@ -92,10 +89,7 @@ class ExtractStage(Stage):
         if not result.success:
             await self.report({"archives": self.unpacked})
             return StageResult(
-                Stage.Status.NEEDS_ATTENTION,
-                "extraction_failed",
-                f"{archive.name}: {result.error}",
-                True,  # Some extraction errors are retryable
+                Stage.Status.NEEDS_ATTENTION, Reason.ERROR, f"{archive.name}: {result.error}"
             )
         self.finished += self.current
         entry["files"] = await self.new_files()

@@ -10,6 +10,7 @@ from sqlalchemy import update
 
 from app.database.models import StageRun
 from app.database.session import get_session_factory
+from app.domain.models import Reason
 from app.settings import Settings
 from app.task_runner import unlimited
 from app.tasks.runner import Pool
@@ -20,10 +21,8 @@ class StageResult:
     """Result of running a single stage."""
 
     status: Stage.Status
-    error_code: str = ""
-    error_detail: str = ""
-    retryable: bool = True
-    progress: dict[str, Any] | None = None
+    reason: Reason | None = None
+    detail: str = ""  # what happened, for troubleshooting
 
 
 class Stage:
@@ -34,9 +33,11 @@ class Stage:
 
         RUNNING = "running"
         SUCCEEDED = "succeeded"
-        SKIPPED = "skipped"
-        FAILED = "failed"
-        NEEDS_ATTENTION = "needs_attention"
+        SKIPPED = "skipped"  # nothing for this stage to do; the job goes on to the next one
+        STOPPED = "stopped"  # nothing left to do for the whole job
+        BLOCKED = "blocked"  # cannot go on until something else happens
+        FAILED = "failed"  # worth trying again
+        NEEDS_ATTENTION = "needs_attention"  # someone has to look before this goes on
         CANCELLED = "cancelled"
 
     pool: ClassVar[Pool] = unlimited  # run() holds a slot of this pool

@@ -16,7 +16,7 @@ from sqlalchemy import update
 from app.database.models import Job, StageRun
 from app.database.repositories import JobRepository
 from app.database.session import get_session_factory
-from app.domain.models import JobStage, JobStatus
+from app.domain.models import JobStage, JobStatus, Reason
 from app.jobs.pipeline import WORKERS
 from app.jobs.stages.base import Stage, StageResult
 from app.logging_buffer import job_name
@@ -90,17 +90,15 @@ class JobRunner:
 
         try:
             result = await stage_class(self.settings, job, stage_run.id).run()
-            await self._close_run(
-                stage_run.id, result.status, result.error_code, result.error_detail
-            )
+            await self._close_run(stage_run.id, result.status, result.reason, result.detail)
             return result
         except asyncio.CancelledError:
             await self._close_run(
-                stage_run.id, Stage.Status.CANCELLED, "cancelled", "Stage cancelled"
+                stage_run.id, Stage.Status.CANCELLED, Reason.INTERRUPTED, "Stage cancelled"
             )
             raise
         except Exception as exc:
-            await self._close_run(stage_run.id, Stage.Status.FAILED, "unexpected_error", repr(exc))
+            await self._close_run(stage_run.id, Stage.Status.FAILED, Reason.ERROR, repr(exc))
             raise
 
     async def _heartbeat_loop(self) -> None:
@@ -124,7 +122,7 @@ class JobRunner:
             await session.commit()
 
     async def _close_run(
-        self, run_id: str, status: str, error_code: str, error_detail: str
+        self, run_id: str, status: Stage.Status, reason: Reason | None, detail: str
     ) -> None:
         """Record a stage run's outcome; without this every attempt stays 'running' forever."""
         async with get_session_factory(self.settings)() as session:
@@ -134,8 +132,8 @@ class JobRunner:
                 .values(
                     status=status,
                     ended_at=_utcnow(),
-                    error_code=error_code or None,
-                    error_detail=error_detail or None,
+                    error_code=reason,
+                    error_detail=detail or None,
                 )
             )
             await session.commit()

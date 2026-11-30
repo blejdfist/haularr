@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from app.database.models import Job, JobFile, TransferEndpoint, TransferInstance
 from app.database.session import get_session_factory
-from app.domain.models import RemoteFileDTO, RemoteManifest, TransferResult
+from app.domain.models import Reason, RemoteFileDTO, RemoteManifest, TransferResult
 from app.jobs.stages.base import Stage
 from app.task_runner import pools, runner
 from sqlalchemy import select
@@ -252,9 +252,8 @@ async def test_transfer_waits_when_files_not_visible(stage, hidden, settings):
 
     result = await run()
     assert result.status == Stage.Status.FAILED
-    assert result.error_code == "waiting_for_source"
-    assert result.error_detail == "1 of 2 files not yet visible on transfer endpoint"
-    assert result.retryable is True
+    assert result.reason == Reason.SOURCE_NOT_READY
+    assert result.detail == "1 of 2 files not yet visible on transfer endpoint"
     assert calls == []
 
 
@@ -265,10 +264,6 @@ async def test_transfer_waits_when_inspect_raises(stage, hidden):
     await setup()
 
     result = await run()
-    assert (result.status, result.error_code, result.retryable) == (
-        Stage.Status.FAILED,
-        "waiting_for_source",
-        True,
-    )
-    assert "550 no such directory" in result.error_detail
+    assert (result.status, result.reason) == (Stage.Status.FAILED, Reason.SOURCE_NOT_READY)
+    assert "550 no such directory" in result.detail
     assert calls == []
