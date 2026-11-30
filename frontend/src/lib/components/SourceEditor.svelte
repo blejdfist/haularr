@@ -1,6 +1,17 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { Modal, Button, Input, Label, Toggle, Alert, Spinner } from 'flowbite-svelte';
+  import {
+    Modal,
+    Button,
+    Input,
+    Label,
+    Select,
+    Radio,
+    Textarea,
+    Toggle,
+    Alert,
+    Spinner,
+  } from 'flowbite-svelte';
   import { endpoints, type Source, type Library, type FetchInput, type LabelRule } from '$lib/api/client';
   import TagRulesTable from './TagRulesTable.svelte';
 
@@ -13,7 +24,18 @@
   }: { open: boolean; source: Source | null; libraries: Library[]; onsaved: () => void; ondeleted: () => void } =
     $props();
 
+  const SOURCE_TYPES = [
+    { value: 'rtorrent', name: 'rTorrent' },
+    { value: 'deluge', name: 'Deluge' },
+  ];
+  const METHODS = [
+    { value: 'ftps', name: 'FTPS (explicit TLS)' },
+    { value: 'sftp', name: 'SFTP' },
+  ];
+  const DEFAULT_PORTS = { ftps: 21, sftp: 22 };
+
   let current = $state<Source | null>(null);
+  let type = $state('rtorrent');
   let name = $state('');
   let host = $state('');
   let port = $state(443);
@@ -25,10 +47,17 @@
   let pollInterval = $state(30);
   let enabled = $state(true);
 
+  let fType = $state<'ftps' | 'sftp'>('ftps');
+  let fAuth = $state<'password' | 'key'>('password'); // SFTP only
   let fHost = $state('');
   let fPort = $state(21);
   let fUser = $state('');
   let fPass = $state('');
+  let fKey = $state('');
+  let fPhrase = $state('');
+  // An SFTP server fingerprint belongs to the host and port it was seen on
+  let pinned = $state<{ fingerprint: string; host: string; port: number } | null>(null);
+  let presented = $state(''); // by the server in the last test
   let fVerify = $state(true);
   let fMaps = $state<{ source_prefix: string; remote_prefix: string }[]>([]);
   let fetchTouched = $state(false);
@@ -40,8 +69,8 @@
 
   let error = $state('');
   type TestResult = { ok: boolean; text: string };
-  let testResult = $state<TestResult | null>(null); // rTorrent
-  let fetchResult = $state<TestResult | null>(null); // FTP
+  let testResult = $state<TestResult | null>(null); // source
+  let fetchResult = $state<TestResult | null>(null); // transfer
   let busy = $state(false);
   let confirmOpen = $state(false);
   let seenLabels = $state<string[]>([]);
@@ -53,12 +82,20 @@
   let fetchTesting = $state(false);
 
   // Required fields per tab; a tab with gaps shows a red dot and blocks save.
-  const connMissing = $derived(!name.trim() || !host.trim());
-  const fetchUsed = $derived(!!(fHost || fUser || fPass));
-  // Empty password keeps the saved one (backend), so only require it when none is saved.
-  const pwSaved = $derived(!!current?.fetch?.has_password);
-  const fetchMissing = $derived(
-    fetchUsed && (!fHost.trim() || !fUser.trim() || (!fPass && !pwSaved)),
+  const typeName = $derived(SOURCE_TYPES.find((t) => t.value === type)?.name ?? type);
+  // Deluge has nothing but the password to sign in with
+  const needsPassword = $derived(type === 'deluge' && !current?.has_credential);
+  const connMissing = $derived(!name.trim() || !host.trim() || (needsPassword && !password));
+  const fetchUsed = $derived(!!(fHost || fUser || fPass || fKey));
+  const auth = $derived(fType === 'sftp' ? fAuth : 'password');
+  // An empty secret keeps the saved one (backend), but only for the same method and login.
+  const sameMethod = $derived(current?.fetch?.type === fType);
+  const pwSaved = $derived(sameMethod && !!current?.fetch?.has_password);
+  const keySaved = $derived(sameMethod && !!current?.fetch?.has_key);
+  const secretMissing = $derived(auth === 'key' ? !fKey && !keySaved : !fPass && !pwSaved);
+  const fetchMissing = $derived(fetchUsed && (!fHost.trim() || !fUser.trim() || secretMissing));
+  const fingerprint = $derived(
+    pinned && pinned.host === fHost && pinned.port === fPort ? pinned.fingerprint : '',
   );
 
   // Reset the form each time the editor opens.
@@ -73,6 +110,7 @@
 
   function load(s: Source | null) {
     current = s;
+    type = s?.adapter_type ?? 'rtorrent';
     const c = s?.connection_config ?? {};
     name = s?.name ?? '';
     host = c.host ?? '';
@@ -85,10 +123,18 @@
     pollInterval = s?.poll_interval ?? 30;
     enabled = s?.enabled ?? true;
     const f = s?.fetch;
+    fType = f?.type ?? 'ftps';
+    fAuth = f?.auth ?? 'password';
     fHost = f?.host ?? '';
     fPort = f?.port ?? 21;
     fUser = f?.username ?? '';
     fPass = '';
+    fKey = '';
+    fPhrase = '';
+    pinned = f?.host_fingerprint
+      ? { fingerprint: f.host_fingerprint, host: f.host, port: f.port }
+      : null;
+    presented = '';
     fVerify = f?.tls_verify ?? true;
     fMaps = f ? f.path_mappings.map((m) => ({ ...m })) : [];
     fetchTouched = false;
@@ -152,7 +198,7 @@
     ...(urlPath ? { url_path: urlPath } : {}),
     use_tls: useTls,
     tls_verify: tlsVerify,
-    username,
+    ...(type === 'rtorrent' ? { username } : {}),
   });
 
   async function test() {
@@ -167,7 +213,7 @@
         current && !connTouched
           ? await endpoints.sources.test(current.id)
           : await endpoints.sources.testConfig({
-              adapter_type: 'rtorrent',
+              adapter_type: type,
               connection_config: connectionConfig(),
               credential: password,
             });
@@ -181,24 +227,49 @@
     }
   }
 
-  // Tests the FTP fields as typed; a blank password falls back to the saved one.
+  function setMethod(method: 'ftps' | 'sftp') {
+    const other = method === 'sftp' ? 'ftps' : 'sftp';
+    if (fPort === DEFAULT_PORTS[other]) fPort = DEFAULT_PORTS[method];
+    fetchResult = null;
+    presented = '';
+  }
+
+  const fetchInput = (): FetchInput => ({
+    type: fType,
+    auth,
+    host: fHost,
+    port: fPort,
+    username: fUser,
+    password: auth === 'password' ? fPass : '',
+    private_key: auth === 'key' ? fKey : '',
+    passphrase: auth === 'key' ? fPhrase : '',
+    host_fingerprint: fingerprint || null,
+    tls_verify: fVerify,
+    path_mappings: fMaps.filter((m) => m.source_prefix && m.remote_prefix),
+  });
+
+  function trust(seen: string) {
+    pinned = { fingerprint: seen, host: fHost, port: fPort };
+    fetchTouched = true;
+  }
+
+  // Tests the fetch fields as typed; blank secrets fall back to the saved ones.
   async function testFetch() {
     if (!fHost.trim() || !fUser.trim()) {
       fetchResult = { ok: false, text: 'Enter host and username first' };
       return;
     }
     fetchResult = null;
+    presented = '';
     fetchTesting = true;
     try {
       const r = await endpoints.sources.fetchTest({
-        host: fHost,
-        port: fPort,
-        username: fUser,
-        password: fPass,
-        tls_verify: fVerify,
+        ...fetchInput(),
         path_mappings: [],
         ...(current ? { source_id: current.id } : {}),
       });
+      presented = r.host_fingerprint ?? '';
+      if (r.ok && presented && !fingerprint) trust(presented);
       fetchResult = r.ok ? { ok: true, text: 'Connected' } : { ok: false, text: r.error ?? 'Connection failed' };
     } catch (e: any) {
       fetchResult = { ok: false, text: e.message };
@@ -224,20 +295,10 @@
         enabled,
         ...(password ? { credential: password } : {}),
       };
-      if ((fetchTouched || !current) && fHost) {
-        const fetch: FetchInput = {
-          host: fHost,
-          port: fPort,
-          username: fUser,
-          password: fPass,
-          tls_verify: fVerify,
-          path_mappings: fMaps.filter((m) => m.source_prefix && m.remote_prefix),
-        };
-        body.fetch = fetch;
-      }
+      if ((fetchTouched || !current) && fHost) body.fetch = fetchInput();
       if (current) await endpoints.sources.update(current.id, body);
       // Remember a new source so a retry after a failed tag updates it instead of duplicating it.
-      else current = await endpoints.sources.create({ ...body, adapter_type: 'rtorrent' });
+      else current = await endpoints.sources.create({ ...body, adapter_type: type });
       await syncTags(current.id);
       open = false;
       onsaved();
@@ -285,7 +346,7 @@
       {#if busy}<Spinner size="4" class="me-2" />{/if}Test connection
     </Button>
     {#if result}
-      <span class="text-sm {result.ok ? 'text-green-700 dark:text-green-400' : 'text-red-700 dark:text-red-300'}"
+      <span class="text-sm wrap-anywhere {result.ok ? 'text-green-700 dark:text-green-400' : 'text-red-700 dark:text-red-300'}"
         >{result.text}</span
       >
     {/if}
@@ -315,7 +376,7 @@
     <div role="tablist" class="flex border-b border-gray-200 dark:border-gray-700">
       {@render tabButton('conn', 'Connection', connMissing)}
       {@render tabButton('tags', `Tags (${tags.length})`, false)}
-      {@render tabButton('fetch', 'Fetch (FTP)', fetchMissing)}
+      {@render tabButton('fetch', 'Fetch', fetchMissing)}
     </div>
 
     <form id="source-form" onsubmit={save} novalidate>
@@ -326,15 +387,21 @@
           <Input id="s-name" bind:value={name} placeholder="Seedbox" />
         </div>
         <div class="md:col-span-2">
-          <Label for="s-host" class="mb-2">rTorrent host *</Label>
+          <Label for="s-type" class="mb-2">Type</Label>
+          <Select id="s-type" items={SOURCE_TYPES} bind:value={type} disabled={!!current} />
+        </div>
+        <div class="md:col-span-2">
+          <Label for="s-host" class="mb-2">{typeName} host *</Label>
           <Input id="s-host" bind:value={host} placeholder="box.example.com" />
         </div>
-        <div>
-          <Label for="s-user" class="mb-2">Username</Label>
-          <Input id="s-user" bind:value={username} autocomplete="off" />
-        </div>
-        <div>
-          <Label for="s-pass" class="mb-2">Password</Label>
+        {#if type === 'rtorrent'}
+          <div>
+            <Label for="s-user" class="mb-2">Username</Label>
+            <Input id="s-user" bind:value={username} autocomplete="off" />
+          </div>
+        {/if}
+        <div class={type === 'deluge' ? 'md:col-span-2' : ''}>
+          <Label for="s-pass" class="mb-2">{type === 'deluge' ? 'Web UI password' : 'Password'}{needsPassword ? ' *' : ''}</Label>
           <Input
             id="s-pass"
             type="password"
@@ -343,6 +410,11 @@
             placeholder={current?.has_credential ? '••••• saved' : ''}
           />
         </div>
+        {#if type === 'deluge'}
+          <p class="text-sm text-gray-500 md:col-span-2 dark:text-gray-400">
+            The address of the Deluge web UI. A standalone web UI listens on port 8112; set it under Advanced.
+          </p>
+        {/if}
         <div class="md:col-span-2"><Toggle bind:checked={enabled}>Enabled</Toggle></div>
         <details class="rounded-lg border border-gray-200 p-3 md:col-span-2 dark:border-gray-700">
           <summary class="cursor-pointer text-sm font-medium text-gray-500 dark:text-gray-400">Advanced</summary>
@@ -356,8 +428,12 @@
               <Input id="s-poll" type="number" min="5" bind:value={pollInterval} />
             </div>
             <div class="md:col-span-2">
-              <Label for="s-path" class="mb-2">RPC path</Label>
-              <Input id="s-path" bind:value={urlPath} placeholder="rutorrent/plugins/rpc/rpc.php" />
+              <Label for="s-path" class="mb-2">{type === 'deluge' ? 'URL path' : 'RPC path'}</Label>
+              <Input
+                id="s-path"
+                bind:value={urlPath}
+                placeholder={type === 'deluge' ? 'deluge/' : 'rutorrent/plugins/rpc/rpc.php'}
+              />
             </div>
             <div class="flex flex-wrap gap-4 md:col-span-2">
               <Toggle bind:checked={useTls}>TLS</Toggle>
@@ -376,31 +452,65 @@
         onchange={() => (fetchTouched = true)}
       >
         <p class="text-sm text-gray-500 md:col-span-2 dark:text-gray-400">
-          How finished downloads are fetched (FTP, explicit TLS). Optional: without it, jobs wait on the seedbox.
+          How finished downloads are fetched. Optional: without it, jobs wait on the seedbox.
         </p>
         <div class="md:col-span-2">
-          <Label for="f-host" class="mb-2">FTP host{fetchUsed ? ' *' : ''}</Label>
-          <Input id="f-host" bind:value={fHost} placeholder="ftp.example.com" />
+          <Label for="f-type" class="mb-2">Method</Label>
+          <Select
+            id="f-type"
+            items={METHODS}
+            bind:value={fType}
+            onchange={(e) => setMethod(e.currentTarget.value as 'ftps' | 'sftp')}
+          />
         </div>
-        <div>
+        <div class="md:col-span-2">
+          <Label for="f-host" class="mb-2">Server host{fetchUsed ? ' *' : ''}</Label>
+          <Input id="f-host" bind:value={fHost} placeholder="box.example.com" />
+        </div>
+        {#if fType === 'sftp'}
+          <div class="flex flex-wrap gap-4 md:col-span-2">
+            <Radio name="f-auth" value="password" bind:group={fAuth}>Password</Radio>
+            <Radio name="f-auth" value="key" bind:group={fAuth}>Private key</Radio>
+          </div>
+        {/if}
+        <div class={auth === 'key' ? 'md:col-span-2' : ''}>
           <Label for="f-user" class="mb-2">Username{fetchUsed ? ' *' : ''}</Label>
           <Input id="f-user" bind:value={fUser} autocomplete="off" />
         </div>
-        <div>
-          <Label for="f-pass" class="mb-2">Password{fetchUsed && !pwSaved ? ' *' : ''}</Label>
-          <Input
-            id="f-pass"
-            type="password"
-            autocomplete="new-password"
-            bind:value={fPass}
-            placeholder={pwSaved ? '••••• saved' : ''}
-          />
-        </div>
+        {#if auth === 'password'}
+          <div>
+            <Label for="f-pass" class="mb-2">Password{fetchUsed && !pwSaved ? ' *' : ''}</Label>
+            <Input
+              id="f-pass"
+              type="password"
+              autocomplete="new-password"
+              bind:value={fPass}
+              placeholder={pwSaved ? '••••• saved' : ''}
+            />
+          </div>
+        {:else}
+          <div class="md:col-span-2">
+            <Label for="f-key" class="mb-2">Private key{fetchUsed && !keySaved ? ' *' : ''}</Label>
+            <Textarea
+              id="f-key"
+              rows={5}
+              class="w-full font-mono text-xs dark:bg-gray-700"
+              spellcheck="false"
+              autocomplete="off"
+              bind:value={fKey}
+              placeholder={keySaved ? '••••• saved' : '-----BEGIN OPENSSH PRIVATE KEY-----'}
+            />
+          </div>
+          <div class="md:col-span-2">
+            <Label for="f-phrase" class="mb-2">Passphrase (if the key has one)</Label>
+            <Input id="f-phrase" type="password" autocomplete="new-password" bind:value={fPhrase} />
+          </div>
+        {/if}
         <div class="space-y-2 md:col-span-2">
-          <Label>Path mappings (rTorrent path → FTP path)</Label>
+          <Label>Path mappings (source path → server path)</Label>
           {#each fMaps as m, i}
             <div class="flex gap-2">
-              <Input placeholder="/downloads/rtorrent" bind:value={m.source_prefix} />
+              <Input placeholder="/downloads" bind:value={m.source_prefix} />
               <Input placeholder="/files" bind:value={m.remote_prefix} />
               <Button
                 size="xs"
@@ -428,9 +538,29 @@
               <Label for="f-port" class="mb-2">Port</Label>
               <Input id="f-port" type="number" bind:value={fPort} />
             </div>
-            <div class="flex items-end"><Toggle bind:checked={fVerify}>Verify certificate</Toggle></div>
+            {#if fType === 'ftps'}
+              <div class="flex items-end"><Toggle bind:checked={fVerify}>Verify certificate</Toggle></div>
+            {/if}
           </div>
         </details>
+        {#if fType === 'sftp'}
+          <div class="space-y-1 text-sm md:col-span-2">
+            <p class="font-medium text-gray-900 dark:text-gray-300">Server fingerprint</p>
+            <p class="break-all text-gray-500 dark:text-gray-400 {fingerprint ? 'font-mono' : ''}">
+              {fingerprint || 'Not verified yet: saved on first connection'}
+            </p>
+            {#if fingerprint && presented && presented !== fingerprint}
+              <Button
+                size="xs"
+                color="alternative"
+                onclick={() => {
+                  trust(presented);
+                  fetchResult = null;
+                }}>Accept new fingerprint</Button
+              >
+            {/if}
+          </div>
+        {/if}
         {@render tester(testFetch, fetchTesting, fetchResult)}
       </section>
     </form>
@@ -457,7 +587,7 @@
 </Modal>
 
 <Modal bind:open={confirmOpen} title="Delete source" size="xs">
-  <p>Delete <strong>{current?.name}</strong>? Its tag mappings and FTP fetch config are removed too.</p>
+  <p>Delete <strong>{current?.name}</strong>? Its tag mappings and fetch config are removed too.</p>
   <div class="mt-4 flex justify-end gap-2">
     <Button color="alternative" onclick={() => (confirmOpen = false)}>Cancel</Button>
     <Button color="red" onclick={remove}>Delete</Button>

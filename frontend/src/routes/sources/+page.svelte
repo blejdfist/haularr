@@ -50,13 +50,13 @@
     error: 'Last scan failed',
     never: 'Not scanned yet',
   } as const;
-  const TYPES: Record<string, string> = { rtorrent: 'rTorrent' };
+  const TYPES: Record<string, string> = { rtorrent: 'rTorrent', deluge: 'Deluge' };
 </script>
 
 <EntityPage
   title="Sources"
   {error}
-  empty={loaded && !sources.length && !error ? 'No sources yet. Add an rTorrent instance.' : undefined}
+  empty={loaded && !sources.length && !error ? 'No sources yet. Add one.' : undefined}
 >
   {#snippet actions()}
     <Button color="alternative" disabled={scanning || !sources.some((s) => s.enabled)} onclick={scanAll}>

@@ -67,3 +67,8 @@ html.dark {
 body {
   @apply bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100;
 }
+
+/* Flowbite's dark theme draws the checked radio in its blue brand; orange is the only accent. */
+input[type='radio'] {
+  --color-brand: var(--color-primary-600);
+}

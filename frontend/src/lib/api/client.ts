@@ -92,17 +92,26 @@ export interface DirectoryListing {
 }
 
 export interface PathMapping { source_prefix: string; remote_prefix: string }
-/** Fetch config as returned by the API (password never returned). */
+/** Fetch config as returned by the API (secrets never returned). */
 export interface Fetch {
+  type: 'ftps' | 'sftp';
+  auth: 'password' | 'key';
   host: string;
   port: number;
   username: string;
   tls_verify: boolean;
   path_mappings: PathMapping[];
   has_password: boolean;
+  has_key: boolean;
+  host_fingerprint: string;
 }
-/** Fetch config as sent on POST/PATCH (password required). */
-export type FetchInput = Omit<Fetch, 'has_password'> & { password: string };
+/** Fetch config as sent on POST/PATCH. Blank secrets and a null fingerprint keep the saved ones. */
+export type FetchInput = Omit<Fetch, 'has_password' | 'has_key' | 'host_fingerprint'> & {
+  password: string;
+  private_key: string;
+  passphrase: string;
+  host_fingerprint: string | null;
+};
 
 export interface Source {
   id: string;
