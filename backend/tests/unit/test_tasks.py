@@ -154,3 +154,49 @@ async def test_shutdown_cancels_all(runner, pool):
     assert runner.all_tasks() == []
     assert running.cancelled()
     assert waiting.cancelled()
+
+
+async def test_async_task_runs_on_the_loop_within_the_limit(runner, pool):
+    pool.set_limit(1)
+    gate = asyncio.Event()
+
+    @runner.task(pool=pool)
+    async def work():
+        await gate.wait()
+        return threading.current_thread()
+
+    first, second = work(), work()
+    await asyncio.sleep(0)
+    assert (first.state, second.state) == (TaskState.RUNNING, TaskState.WAITING)
+    gate.set()
+    assert await first is await second is threading.main_thread()
+
+
+async def test_same_pool_call_inside_async_task_does_not_queue(runner, pool):
+    pool.set_limit(1)
+
+    @runner.task(pool=pool)
+    def inner():
+        return threading.current_thread()
+
+    @runner.task(pool=pool)
+    async def outer():
+        return await inner()
+
+    thread = await asyncio.wait_for(outer(), 2)
+    assert isinstance(thread, threading.Thread) and thread is not threading.main_thread()
+
+
+@pytest.mark.parametrize("started_for", [0, 0.05])  # before the first step, and mid-run
+async def test_cancel_async_task_frees_the_slot(runner, pool, started_for):
+    @runner.task(pool=pool)
+    async def outer():
+        await runner.run(pool, spin)
+
+    handle = outer()
+    if started_for:
+        await asyncio.sleep(started_for)
+    handle.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(handle, 2)
+    assert not pool.running

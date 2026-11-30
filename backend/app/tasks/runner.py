@@ -1,4 +1,7 @@
-"""Runs long work in threads: pools cap how many tasks run at once."""
+"""Runs long work as tasks: pools cap how many run at once.
+
+A plain function runs in a thread of its own; an async function runs on the event loop.
+"""
 
 import asyncio
 import inspect
@@ -7,6 +10,7 @@ import threading
 import types
 from collections import deque
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
@@ -15,6 +19,8 @@ logger = logging.getLogger(__name__)
 
 _UNSET: Any = object()
 _local = threading.local()
+# The pool whose slot the running async task holds.
+_held: "ContextVar[Pool | None]" = ContextVar("held_pool", default=None)
 
 
 class TaskCancelled(BaseException):
@@ -30,7 +36,7 @@ class TaskState(StrEnum):
 class Pool:
     """A named cap on how many tasks run at once; the rest wait in call order.
 
-    No threads are kept: each running task has its own.
+    No threads are kept: each running plain function has its own.
     """
 
     def __init__(self, name: str, limit: int) -> None:
@@ -77,7 +83,7 @@ class TaskHandle(asyncio.Future):
         self._cancel_event = threading.Event()
         self._cancel_msg: Any = None
         self._cancel_lock = threading.Lock()
-        self._cancel_callbacks: list[Callable[[], None]] = []
+        self._cancel_callbacks: list[Callable[[], object]] = []
 
     @property
     def state(self) -> TaskState:
@@ -109,7 +115,7 @@ class TaskHandle(asyncio.Future):
                 logger.exception("Cancel callback of task %s failed", self.name)
         return True
 
-    def on_cancel(self, callback: Callable[[], None]) -> None:
+    def on_cancel(self, callback: Callable[[], object]) -> None:
         """Run callback once on cancel; at once if the task was already cancelled."""
         with self._cancel_lock:
             if not self._cancel_event.is_set():
@@ -146,11 +152,31 @@ class TaskHandle(asyncio.Future):
         await report()
         return result
 
-    def _start(self) -> None:
-        self.pool.running.add(self)
+    def _start(self, counted: bool = True) -> None:
+        if counted:
+            self.pool.running.add(self)
         self._phase = TaskState.RUNNING
         self.started_at = datetime.now(UTC)
-        threading.Thread(target=self._run, name=f"task-{self.name}", daemon=True).start()
+        if inspect.iscoroutinefunction(self._fn):
+            task = self.get_loop().create_task(self._run_async())
+            self.on_cancel(task.cancel)
+            # Not in the coroutine: a task cancelled before its first step never runs it.
+            task.add_done_callback(self._finish_async)
+        else:
+            threading.Thread(target=self._run, name=f"task-{self.name}", daemon=True).start()
+
+    async def _run_async(self) -> Any:
+        _held.set(self.pool)
+        return await self._fn(*self._args, **self._kwargs)
+
+    def _finish_async(self, task: asyncio.Task) -> None:
+        if task.cancelled():
+            self._cancel_event.set()
+            self._finish(None, None)
+        elif error := task.exception():
+            self._finish(None, error)
+        else:
+            self._finish(task.result(), None)
 
     def _run(self) -> None:
         _local.task = self
@@ -198,7 +224,7 @@ class TaskHandle(asyncio.Future):
 
 
 class TaskFunction:
-    """A function whose calls run as tasks in one pool."""
+    """A function (plain or async) whose calls run as tasks in one pool."""
 
     def __init__(self, fn: Callable, pool: Pool) -> None:
         self.fn = fn
@@ -209,8 +235,12 @@ class TaskFunction:
 
     def __call__(self, *args: Any, **kwargs: Any) -> TaskHandle:
         handle = TaskHandle(self.fn, args, kwargs, self.pool)
-        self.pool.waiting.append(handle)
-        self.pool._pump()
+        if _held.get() is self.pool:
+            # Called by the task holding a slot: queueing for a second one could deadlock.
+            handle._start(counted=False)
+        else:
+            self.pool.waiting.append(handle)
+            self.pool._pump()
         return handle
 
     def inline(self, *args: Any, **kwargs: Any) -> Any:
@@ -229,7 +259,7 @@ class TaskRunner:
         return pool
 
     def task(self, *, pool: Pool) -> Any:
-        """Mark a function (or generator) to run as a task in `pool` when called."""
+        """Mark a function (plain, generator or async) to run as a task in `pool` when called."""
         return lambda fn: TaskFunction(fn, pool)
 
     def run(self, pool: Pool, fn: Callable, /, *args: Any, **kwargs: Any) -> TaskHandle:
