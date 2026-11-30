@@ -1,4 +1,4 @@
-"""Test FTPS transfer adapter: path resolution, resume, progress.
+"""Test transfer adapters: path resolution, resume, progress.
 
 Acceptance criteria:
 14. Download transfer disconnects after a large .part file and resumes from validated offset.
@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import os
 
-from app.adapters.transfers.ftps import FTPSAdapter
-from app.domain.models import RemoteFileDTO, SourceItemDTO, SourceStatus
+from app.adapters.transfers.paths import resolve_remote_path
+from app.domain.models import RemoteFileDTO
 
 
 def test_sanitize_dirname():
@@ -25,52 +25,19 @@ def test_sanitize_dirname():
 
 
 def test_path_mapping_resolution():
-    """FTPS path mapping converts source paths to FTPS-visible paths."""
-    adapter = FTPSAdapter(
-        transfer_id="test",
-        host="example.com",
-    )
-
-    source_item = SourceItemDTO(
-        remote_id="abc",
-        name="Test",
-        labels=[],
-        status=SourceStatus.COMPLETED,
-        total_bytes=0,
-        remote_base_path="/srv/torrents/Downloads/Test.Release",
-    )
-
+    """Path mapping converts source paths to server-visible paths."""
     mappings = [{"source_prefix": "/srv/torrents/", "remote_prefix": "/completed/"}]
-    source_prefixes = [m["source_prefix"] for m in mappings]
-    remote_prefixes = [m["remote_prefix"] for m in mappings]
 
-    # Test mapping
-    result = adapter._resolve_remote_path(
-        source_item.remote_base_path,
-        source_prefixes,
-        remote_prefixes,
-        "Test.Release/file.mkv",
-    )
-    assert "/completed/" in result
-    assert "Test.Release" in result
-    assert "file.mkv" in result
+    result = resolve_remote_path("/srv/torrents/Downloads/Test.Release", "file.mkv", mappings)
+
+    assert result == "/completed/Downloads/Test.Release/file.mkv"
 
 
 def test_path_mapping_no_match():
     """Path without matching prefix falls back to direct join."""
-    adapter = FTPSAdapter(
-        transfer_id="test",
-        host="example.com",
-    )
+    mappings = [{"source_prefix": "/srv/torrents/", "remote_prefix": "/completed/"}]
 
-    result = adapter._resolve_remote_path(
-        "/some/other/path",
-        ["/srv/torrents/"],
-        ["/completed/"],
-        "file.mkv",
-    )
-    # No match — falls back to base/relpath
-    assert "file.mkv" in result
+    assert resolve_remote_path("/some/path", "file.mkv", mappings) == "/some/path/file.mkv"
 
 
 def test_remote_file_dto_defaults():

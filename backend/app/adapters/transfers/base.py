@@ -13,6 +13,7 @@ class TransferAdapter(Protocol):
     """Narrow interface that every Transfer Adapter must satisfy."""
 
     transfer_id: str
+    host_fingerprint: str  # SSH server identity; empty for adapters without one
 
     def test_connection(self) -> Awaitable[dict]:
         """Test connectivity; return {'ok': True, ...}."""

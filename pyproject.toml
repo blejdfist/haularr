@@ -21,6 +21,7 @@ dependencies = [
     "typer>=0.14.0",
     "pycurl>=7.45.0",
     "bcrypt>=5.0.0",
+    "asyncssh>=2.24.2",
 ]
 
 [project.scripts]

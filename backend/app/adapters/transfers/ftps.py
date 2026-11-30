@@ -25,6 +25,7 @@ from collections.abc import Generator
 from datetime import UTC, datetime
 from ftplib import FTP_TLS, error_perm
 
+from app.adapters.transfers.paths import resolve_remote_path
 from app.domain.models import (
     RemoteFileDTO,
     RemoteManifest,
@@ -51,6 +52,7 @@ class FTPSAdapter:
         tls_verify: bool = True,
     ) -> None:
         self.transfer_id = transfer_id
+        self.host_fingerprint = ""  # FTPS verifies certificates instead
         self._host = host
         self._port = port
         self._username = username
@@ -107,21 +109,6 @@ class FTPSAdapter:
         except Exception as exc:
             return {"ok": False, "error": str(exc), "adapter": "ftps"}
 
-    def _resolve_remote_path(
-        self,
-        remote_base: str,
-        source_prefixes: list[str],
-        remote_prefixes: list[str],
-        relpath: str,
-    ) -> str:
-        """Apply path mappings to convert source path to FTPS-visible path."""
-        for sp, rp in zip(source_prefixes, remote_prefixes):
-            if remote_base.startswith(sp):
-                mapped = remote_base[len(sp) :].lstrip("/")
-                return f"{rp.rstrip('/')}/{mapped}/{relpath}".replace("//", "/")
-        # Fallback: join base and relpath
-        return f"{remote_base.rstrip('/')}/{relpath}".replace("//", "/")
-
     @runner.task(pool=pools.simple)
     def inspect(
         self,
@@ -130,17 +117,11 @@ class FTPSAdapter:
         path_mappings: list[dict[str, str]] | None = None,
     ) -> RemoteManifest:
         """Check which files are present on the remote endpoint and their sizes."""
-        source_prefixes = [m.get("source_prefix", "") for m in (path_mappings or [])]
-        remote_prefixes = [m.get("remote_prefix", "") for m in (path_mappings or [])]
-
         found = []
         with self._session() as ftp:
             for f in file_manifest:
-                remote_path = self._resolve_remote_path(
-                    source_item.remote_base_path,
-                    source_prefixes,
-                    remote_prefixes,
-                    f.relative_path,
+                remote_path = resolve_remote_path(
+                    source_item.remote_base_path, f.relative_path, path_mappings
                 )
                 try:
                     size = ftp.size(remote_path)
@@ -175,14 +156,8 @@ class FTPSAdapter:
         path_mappings: list[dict[str, str]] | None = None,
     ) -> Generator[tuple[int, int], None, TransferResult]:
         """Transfer a single file via FTPS with resume support, yielding (received, total)."""
-        source_prefixes = [m.get("source_prefix", "") for m in (path_mappings or [])]
-        remote_prefixes = [m.get("remote_prefix", "") for m in (path_mappings or [])]
-
-        remote_path = self._resolve_remote_path(
-            remote_base_path,
-            source_prefixes,
-            remote_prefixes,
-            remote_file.relative_path,
+        remote_path = resolve_remote_path(
+            remote_base_path, remote_file.relative_path, path_mappings
         )
 
         total_size = remote_file.size_bytes
