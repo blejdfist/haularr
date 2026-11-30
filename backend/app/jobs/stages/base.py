@@ -11,6 +11,7 @@ from app.database.models import StageRun
 from app.database.session import get_session_factory
 from app.domain.models import StageRunStatus
 from app.settings import Settings
+from app.task_runner import unlimited
 from app.tasks.runner import Pool
 
 
@@ -28,7 +29,7 @@ class StageResult:
 class Stage:
     """One pipeline stage of one job: subclass it and write run() as a list of steps."""
 
-    pool: ClassVar[Pool | None] = None  # run() holds a slot of this pool; None: no slot
+    pool: ClassVar[Pool] = unlimited  # run() holds a slot of this pool
 
     def __init__(self, settings: Settings, job: Any, run_id: str) -> None:
         self.settings = settings

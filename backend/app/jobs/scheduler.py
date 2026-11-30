@@ -15,12 +15,10 @@ from datetime import UTC, datetime, timedelta
 from app.database.repositories import JobRepository
 from app.database.session import get_session_factory
 from app.domain.models import JobStage, JobStatus, StageRunStatus
+from app.jobs.pipeline import WORKERS, next_stage
 from app.settings import Settings
 
 logger = logging.getLogger(__name__)
-
-# source_download has no worker: discovery drives it while the torrent downloads.
-_CLAIMABLE = tuple(s.value for s in JobStage if s != JobStage.SOURCE_DOWNLOAD)
 
 
 def _utcnow() -> datetime:
@@ -96,7 +94,8 @@ class JobScheduler:
             now = _utcnow()
 
             try:
-                job = await repo.claim_next(_CLAIMABLE, worker_token, lease_until, now)
+                stages = [s.value for s in WORKERS]
+                job = await repo.claim_next(stages, worker_token, lease_until, now)
             except Exception:
                 logger.exception("Claim failed")
                 return False
@@ -158,8 +157,8 @@ class JobScheduler:
         factory = get_session_factory(self.settings)
         async with factory() as session:
             repo = JobRepository(session)
-            next_stage = _get_next_stage(stage)
-            if next_stage is None:
+            following = next_stage(JobStage(stage))
+            if following is None:
                 # Last stage — mark completed
                 await repo.update(
                     job_id,
@@ -178,7 +177,7 @@ class JobScheduler:
                 await repo.update(
                     job_id,
                     status=JobStatus.QUEUED.value,
-                    stage=next_stage,
+                    stage=following.value,
                     worker_token=None,
                     lease_expires_at=None,
                     attempts=0,
@@ -190,7 +189,7 @@ class JobScheduler:
                     severity="info",
                     kind="stage.completed",
                     stage=stage,
-                    message=f"Stage {stage} succeeded, transitioning to {next_stage}",
+                    message=f"Stage {stage} succeeded, transitioning to {following.value}",
                 )
             await session.commit()
 
@@ -307,12 +306,6 @@ class JobScheduler:
             await session.commit()
 
 
-# ---------------------------------------------------------------------------
-# Stage ordering
-# ---------------------------------------------------------------------------
-
-_STAGE_ORDER = [s.value for s in JobStage]
-
 # Stage error codes that park the job in a waiting status (or end it) instead of needs_attention.
 _PARKED: dict[str, JobStatus] = {
     "no_transfer_config": JobStatus.WAITING_TRANSFER,  # saving fetch config requeues it
@@ -320,14 +313,3 @@ _PARKED: dict[str, JobStatus] = {
     "awaiting_approval": JobStatus.WAITING_APPROVAL,  # POST /jobs/{id}/approve requeues it
     "already_available": JobStatus.SKIPPED,
 }
-
-
-def _get_next_stage(current_stage: str) -> str | None:
-    """Return the next stage after the current one, or None if last."""
-    try:
-        idx = _STAGE_ORDER.index(current_stage)
-    except ValueError:
-        return None
-    if idx + 1 < len(_STAGE_ORDER):
-        return _STAGE_ORDER[idx + 1]
-    return None

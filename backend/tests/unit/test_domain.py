@@ -5,7 +5,6 @@ from __future__ import annotations
 from app.domain.models import (
     AdapterType,
     EligibilityStatus,
-    JobStage,
     JobStatus,
     OnboardingState,
     RemoteFileDTO,
@@ -28,20 +27,6 @@ def test_eligibility_status_values():
     assert EligibilityStatus.MISSING == "missing"
     assert EligibilityStatus.ALREADY_AVAILABLE == "already_available"
     assert EligibilityStatus.IGNORED == "ignored"
-
-
-def test_job_stage_order():
-    assert [s.value for s in JobStage] == [
-        "source_download",
-        "check_library",
-        "transfer",
-        "verify",
-        "extract",
-        "move",
-        "inspect_import",
-        "import",
-        "cleanup",
-    ]
 
 
 def test_job_status_values():
