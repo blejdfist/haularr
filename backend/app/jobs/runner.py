@@ -31,7 +31,7 @@ from app.jobs.stages.base import Stage, StageResult
 from app.jobs.stages.check_library import CheckLibraryStage
 from app.jobs.stages.cleanup import CleanupStage
 from app.jobs.stages.extract import ExtractStage
-from app.jobs.stages.helpers import import_match, item_title_from_job, library_path
+from app.jobs.stages.import_library import ImportStage
 from app.jobs.stages.inspect_import import InspectImportStage
 from app.jobs.stages.move import MoveStage
 from app.jobs.stages.verify import VerifyStage
@@ -57,6 +57,7 @@ _STAGE_CLASSES: dict[str, type[Stage]] = {
     JobStage.EXTRACT.value: ExtractStage,
     JobStage.MOVE.value: MoveStage,
     JobStage.INSPECT_IMPORT.value: InspectImportStage,
+    JobStage.IMPORT.value: ImportStage,
     JobStage.CLEANUP.value: CleanupStage,
 }
 
@@ -170,7 +171,6 @@ class JobRunner:
             return stage_class.pool, run_class
         handlers = {
             JobStage.TRANSFER.value: self._stage_transfer,
-            JobStage.IMPORT.value: self._stage_import,
         }
         handler: Any = handlers.get(self.stage, self._stage_unknown)
         pool = getattr(handler, "pool", None)
@@ -500,101 +500,6 @@ class JobRunner:
             },
         )
         return bytes_done
-
-    async def _stage_import(self, job: Any, stage_run_id: str) -> StageResult:
-        """Submit import to library via Library Adapter."""
-        from app.database.models import SourceItem
-        from app.processing.import_media import run_import_stage
-
-        config = job.config_snapshot_json
-        library_id = config.get("library_instance_id")
-        if not library_id:
-            return StageResult(StageRunStatus.SKIPPED)
-
-        factory = get_session_factory(self.settings)
-        async with factory() as session:
-            from app.adapters.libraries import create_library_adapter
-            from app.database.models import MediaMatch as MediaMatchModel
-            from app.database.repositories import LibraryRepository
-            from app.security import decrypt_secret
-
-            lib_repo = LibraryRepository(session)
-            library = await lib_repo.get(library_id)
-            if not library:
-                return StageResult(
-                    StageRunStatus.FAILED, "library_not_found", "Library not found", False
-                )
-
-            match_row_result = await session.execute(
-                select(MediaMatchModel).where(MediaMatchModel.source_item_id == job.source_item_id)
-            )
-            match = import_match(match_row_result.scalar_one_or_none(), job, library)
-            if not match:
-                return StageResult(
-                    StageRunStatus.NEEDS_ATTENTION, "no_match", "No media match", False
-                )
-
-            api_key = library.api_key_secret_ref
-            if api_key.startswith("enc:"):
-                api_key = decrypt_secret(api_key[4:], self._get_master_key())
-
-            adapter = create_library_adapter(
-                library.id,
-                library.adapter_type,
-                library.base_url,
-                api_key,
-                library.options_json,
-            )
-
-            completed_dir = config.get("completed_directory", "/tmp")
-            sanitized_title = sanitize_dirname(item_title_from_job(job))
-            ready_path = library_path(
-                str(Path(completed_dir) / sanitized_title),
-                (library.options_json or {}).get("path_mappings"),
-            )
-
-            # Use the stored torrent identity, never a title/path guess. Arr tracks
-            # torrent download IDs in uppercase; manual imports otherwise lose the link.
-            item = await session.get(SourceItem, job.source_item_id)
-            download_id = item.infohash.upper() if item and item.infohash else None
-
-        # Outside the session: the wait is long and must not hold a database connection.
-        result = await run_import_stage(adapter, ready_path, match, download_id=download_id)
-
-        await self._update_progress(
-            stage_run_id,
-            {
-                "imported": result.imported_paths,
-                "rejected": result.rejected_paths,
-                "skipped": result.skipped_paths,
-                "pending": result.pending,
-            },
-        )
-
-        if result.pending:
-            return StageResult(
-                StageRunStatus.FAILED,
-                "import_pending",
-                result.error,
-                True,
-            )
-        if result.partial:
-            # Not retryable: a re-inspect would see only the rejected files.
-            return StageResult(
-                StageRunStatus.NEEDS_ATTENTION,
-                "import_partial",
-                result.error,
-                False,
-            )
-        if not result.success:
-            return StageResult(
-                StageRunStatus.FAILED,
-                "import_failed",
-                result.error,
-                True,
-            )
-
-        return StageResult(StageRunStatus.SUCCEEDED)
 
     async def _stage_unknown(self, job: Any, stage_run_id: str) -> StageResult:
         """Unknown stage handler."""

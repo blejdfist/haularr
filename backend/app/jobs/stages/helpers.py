@@ -5,9 +5,18 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from app.domain.models import MediaMatch, MediaType
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.adapters.libraries import create_library_adapter
+from app.adapters.libraries.base import LibraryAdapter
+from app.database.models import LibraryInstance, MediaMatch
+from app.domain.models import MediaMatch as ExpectedMatch
+from app.domain.models import MediaType
 from app.processing.cleanup import sanitize_dirname
 from app.processing.publication import long_path
+from app.security import decrypt_secret, get_or_create_master_key
+from app.settings import Settings
 
 
 def item_title_from_job(job: Any) -> str:
@@ -31,20 +40,49 @@ def downloaded_item_path(job: Any) -> Path:
     return long_path(Path(temporary_dir(job)) / sanitize_dirname(item_title_from_job(job)))
 
 
-def import_match(match_row: Any, job: Any, library: Any) -> Any:
+async def expected_match(
+    session: AsyncSession, job: Any, library: LibraryInstance
+) -> ExpectedMatch | None:
     """What the import expects the files to be. With the library check skipped (a pack the
     library can't parse as one title) the library matches each file on its own instead."""
+    rows = await session.execute(
+        select(MediaMatch).where(MediaMatch.source_item_id == job.source_item_id)
+    )
+    match_row = rows.scalar_one_or_none()
     if job.config_snapshot_json.get("skip_library"):
-        return MediaMatch(
+        return ExpectedMatch(
             media_type=MediaType.MOVIE if library.adapter_type == "radarr" else MediaType.SERIES
         )
     if match_row:
-        return MediaMatch(
+        return ExpectedMatch(
             media_type=MediaType(match_row.media_type),
             catalog_id=match_row.catalog_id,
             episode_ids=match_row.episode_ids_json,
         )
     return None
+
+
+def library_adapter(settings: Settings, library: LibraryInstance) -> LibraryAdapter:
+    api_key = library.api_key_secret_ref
+    if api_key.startswith("enc:"):
+        master_key = get_or_create_master_key(settings.config_dir)
+        api_key = decrypt_secret(api_key[4:], master_key)
+    return create_library_adapter(
+        library.id,
+        library.adapter_type,
+        library.base_url,
+        api_key,
+        library.options_json,
+    )
+
+
+def library_ready_path(job: Any, library: LibraryInstance) -> str:
+    """The published directory in Path B, as the library sees it."""
+    sanitized_title = sanitize_dirname(item_title_from_job(job))
+    return library_path(
+        str(Path(completed_dir(job)) / sanitized_title),
+        (library.options_json or {}).get("path_mappings"),
+    )
 
 
 def library_path(path: str, mappings: list[dict] | None) -> str:
