@@ -165,7 +165,7 @@ async def test_ignored_items_excluded_by_default(auth_client, settings):
 
 
 @pytest.mark.asyncio
-async def test_skipped_filter_only_already_available(auth_client, settings):
+async def test_skipped_filter_lists_tagged_items_without_a_job(auth_client, settings):
     ids = await _seed(
         auth_client,
         settings,
@@ -176,8 +176,10 @@ async def test_skipped_filter_only_already_available(auth_client, settings):
             ("d", "unrouted", False, False),
         ],
     )
-    r = await auth_client.get("/api/v1/source-items?eligibility=already_available&has_job=false")
-    assert [i["id"] for i in r.json()["items"]] == [ids["a"]]
+    r = await auth_client.get(
+        "/api/v1/source-items?eligibility=already_available,not_registered&has_job=false"
+    )
+    assert [i["id"] for i in r.json()["items"]] == [ids["b"], ids["a"]]
 
 
 @pytest.mark.asyncio

@@ -32,9 +32,7 @@ async def list_source_items(
     request: Request,
     source_id: str | None = Query(None),
     label: str | None = Query(None),
-    eligibility: str | None = Query(
-        None, description="Last classification, e.g. `eligible`, `already_available`."
-    ),
+    eligibility: str | None = Query(None, description="Last classification, comma-separated."),
     search: str | None = Query(None, description="Case-insensitive substring of the title."),
     has_job: bool | None = Query(
         None, description="Only items that have (true) or lack (false) a job."

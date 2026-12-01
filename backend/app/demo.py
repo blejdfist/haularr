@@ -132,7 +132,7 @@ JOBS: list[tuple[str, str, str, int, str, str, dict[str, Any]]] = [
         "blocked",
         {
             "reason": "Series not found in Sonarr Demo",
-            "why": (Reason.NOT_IN_LIBRARY, "Not in library yet"),
+            "why": (Reason.NOT_IN_LIBRARY, "Not in library"),
         },
     ),
     (

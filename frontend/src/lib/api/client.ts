@@ -113,6 +113,14 @@ export type FetchInput = Omit<Fetch, 'has_password' | 'has_key' | 'host_fingerpr
   host_fingerprint: string | null;
 };
 
+/** Why a tagged item got no job; the Skipped tab lists these. */
+export const SKIPPED_REASONS: Record<string, string> = {
+  already_available: 'Already in library',
+  not_registered: 'Not in library',
+  needs_review: 'Library needs review',
+  waiting_library: 'Library unreachable',
+};
+
 export interface Source {
   id: string;
   name: string;
@@ -250,7 +258,7 @@ export const endpoints = {
       api.get<Page<any>>(`/source-items${qs(params ?? {})}`),
     skipped: (p: { offset?: number; limit?: number } = {}) =>
       api.get<Page<any>>(
-        `/source-items${qs({ eligibility: 'already_available', has_job: 'false', ...p })}`,
+        `/source-items${qs({ eligibility: Object.keys(SKIPPED_REASONS).join(','), has_job: 'false', ...p })}`,
       ),
     queue: (id: string, force: boolean = false) =>
       api.post<{ job_id: string; status: string; stage: string }>(`/source-items/${id}/queue`, { force_transfer: force }),

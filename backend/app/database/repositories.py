@@ -285,7 +285,7 @@ class SourceItemRepository:
             # JSON contains check — SQLite compatible
             conditions.append(SourceItem.labels_json.contains([label]))
         if eligibility:
-            conditions.append(SourceItem.last_eligibility == eligibility)
+            conditions.append(SourceItem.last_eligibility.in_(eligibility.split(",")))
         if search:
             conditions.append(SourceItem.title.ilike(f"%{search}%"))
         if has_job is not None:

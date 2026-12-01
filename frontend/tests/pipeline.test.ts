@@ -32,10 +32,10 @@ describe('jobSteps', () => {
   });
   it('blocked shows the label with the detail', () => {
     const job = blocked('check_library', 'not_in_library', 'Radarr has no match');
-    expect(jobSteps(job)[1]).toMatchObject({ state: 'waiting', reason: 'Not in library yet', detail: 'Radarr has no match' });
+    expect(jobSteps(job)[1]).toMatchObject({ state: 'waiting', reason: 'Not in library', detail: 'Radarr has no match' });
   });
   it('drops a detail that repeats the label', () => {
-    expect(detailFor(blocked('check_library', 'not_in_library', 'Not in library yet'))).toBeUndefined();
+    expect(detailFor(blocked('check_library', 'not_in_library', 'Not in library'))).toBeUndefined();
   });
   it('needs attention is failed', () => {
     const s = jobSteps({ status: 'needs_attention', stage: 'import', reason: 'rejected', reason_detail: 'no match' });

@@ -125,9 +125,7 @@ class CheckLibraryStage(Stage):
             case EligibilityStatus.WAITING_LIBRARY:
                 return StageResult(Stage.Status.FAILED, Reason.UNREACHABLE, "Library unreachable")
             case EligibilityStatus.NOT_REGISTERED:
-                return StageResult(
-                    Stage.Status.BLOCKED, Reason.NOT_IN_LIBRARY, "Not in library yet"
-                )
+                return StageResult(Stage.Status.BLOCKED, Reason.NOT_IN_LIBRARY, "Not in library")
             case EligibilityStatus.ALREADY_AVAILABLE:
                 return StageResult(
                     Stage.Status.STOPPED, Reason.ALREADY_IN_LIBRARY, "Already in library"

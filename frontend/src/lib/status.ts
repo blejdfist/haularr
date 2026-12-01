@@ -9,7 +9,7 @@ export const STATUS_GROUPS: Record<StatusGroup, string[]> = {
 /** Why a job is not simply getting on with it, by the backend's reason. */
 export const REASON_LABELS: Record<string, string> = {
   source_not_ready: 'Waiting for the source',
-  not_in_library: 'Not in library yet',
+  not_in_library: 'Not in library',
   already_in_library: 'Already in library',
   approval: 'Waiting for you to start it',
   not_configured: 'Not configured',

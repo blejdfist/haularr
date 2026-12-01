@@ -3,7 +3,7 @@
   import { goto } from '$app/navigation';
   import { Button, Alert } from 'flowbite-svelte';
   import { SearchOutline } from 'flowbite-svelte-icons';
-  import { endpoints, type Job } from '$lib/api/client';
+  import { endpoints, SKIPPED_REASONS, type Job } from '$lib/api/client';
   import { STATUS_GROUPS, jobIcon, ago, groupCount as sum } from '$lib/status';
   import { subscribe, coalesce, type JobEvent } from '$lib/live';
   import { jobSteps, reasonFor, detailFor } from '$lib/pipeline';
@@ -28,6 +28,7 @@
 
   let jobs = $state<Job[]>([]);
   let skipped = $state<any[]>([]);
+  let skippedTotal = $state<number>();
   let dash = $state<any>(null);
   let error = $state('');
   let search = $state('');
@@ -43,12 +44,13 @@
   let loaded = $state(false);
 
   const by: Record<string, number> = $derived(dash?.jobs?.by_status ?? {});
-  // Tab counts. Skipped lists source items, not jobs, and the dashboard has no count for those.
+  // Tab counts. Skipped lists source items, not jobs, so its count comes from that list.
   const counts: Partial<Record<Filter, number>> = $derived({
     all: Object.values(by).reduce((n, c) => n + c, 0),
     active: sum(by, 'active'),
     failed: sum(by, 'failed'),
     done: sum(by, 'done'),
+    skipped: skippedTotal,
   });
   const pill = (f: Filter, n: number) =>
     f === 'failed' && n
@@ -79,16 +81,16 @@
   async function load() {
     const f = filter;
     try {
-      const [d, list] = await Promise.all([
+      const [d, s, list] = await Promise.all([
         endpoints.dashboard.get(),
-        f === 'skipped'
-          ? endpoints.sourceItems.skipped({ limit: 100 })
-          : endpoints.jobs.list({ limit: 100, ...(f !== 'all' && { status: STATUS_GROUPS[f] }) }),
+        endpoints.sourceItems.skipped({ limit: f === 'skipped' ? 100 : 1 }),
+        f === 'skipped' ? null : endpoints.jobs.list({ limit: 100, ...(f !== 'all' && { status: STATUS_GROUPS[f] }) }),
       ]);
       if (f !== filter) return; // filter changed while loading
       dash = d;
-      if (f === 'skipped') skipped = list.items;
-      else jobs = list.items as Job[];
+      skippedTotal = s.total;
+      if (list) jobs = list.items;
+      else skipped = s.items;
       for (const j of jobs) seen.set(j.id, key(j));
       error = '';
     } catch (e: any) {
@@ -221,7 +223,7 @@
     <table class="w-full text-left text-sm">
       <thead class="hidden sm:table-header-group">
         <tr class={HEAD_ROW}>
-          <th scope="col" class="{TH} pl-3">Title</th>
+          <th scope="col" class="{TH} pl-11">Title</th>
           <th scope="col" class={TH}>Source / label</th>
           <th scope="col" class={TH}>Reason</th>
           <th scope="col" class="{TH} pr-3"><span class="sr-only">Action</span></th>
@@ -230,10 +232,15 @@
       <tbody class="divide-y divide-gray-200 dark:divide-gray-800">
         {#each shownSkipped as i (i.id)}
           <tr class="transition-colors duration-150 hover:bg-gray-100 dark:hover:bg-gray-800/50">
-            <td class="py-3.5 pr-4 pl-3 font-medium break-words text-gray-900 dark:text-gray-100">{i.title ?? '—'}</td>
-            <td class="hidden px-4 py-3.5 text-gray-500 dark:text-gray-400 sm:table-cell">{i.source_name ?? i.source_id} · {(i.labels ?? []).join(', ') || '—'}</td>
-            <td class="hidden px-4 py-3.5 whitespace-nowrap text-gray-500 dark:text-gray-400 sm:table-cell">Already in library</td>
-            <td class="py-3.5 pr-3 pl-4 text-right"><Button size="xs" color="alternative" class="whitespace-nowrap" onclick={() => fetchAnyway(i.id)}>Fetch anyway</Button></td>
+            <td class="w-full max-w-0 min-w-32 py-3.5 pr-4 pl-3 font-medium text-gray-900 dark:text-gray-100">
+              <div class="flex items-center gap-3">
+                <StatusIcon kind="skipped" />
+                <div class="min-w-0 flex-1 truncate" title={i.title ?? ''}>{i.title ?? '—'}</div>
+              </div>
+            </td>
+            <td class="hidden px-4 py-3.5 whitespace-nowrap text-gray-500 dark:text-gray-400 sm:table-cell">{i.source_name ?? i.source_id} · {(i.labels ?? []).join(', ') || '—'}</td>
+            <td class="hidden px-4 py-3.5 whitespace-nowrap text-gray-500 dark:text-gray-400 sm:table-cell">{SKIPPED_REASONS[i.last_eligibility] ?? i.last_eligibility}</td>
+            <td class="py-3.5 pr-3 pl-4 text-right"><Button size="xs" color="alternative" class="h-7 py-0 whitespace-nowrap" onclick={() => fetchAnyway(i.id)}>Fetch anyway</Button></td>
           </tr>
         {/each}
       </tbody>
