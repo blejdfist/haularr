@@ -105,10 +105,16 @@ class JobScheduler:
         if job is None:
             return False
 
-        task = asyncio.create_task(self._run_job(job.id, job.stage, worker_token))
+        task = asyncio.create_task(self._run_job(job.id, job.stage, worker_token), name=job.id)
         # By claim, not job: a resumed job's earlier claim may still be queued.
         self._active_jobs[worker_token] = task
         return True
+
+    def cancel_job(self, job_id: str) -> None:
+        """Stop whatever is running or queued for this job."""
+        for task in self._active_jobs.values():
+            if task.get_name() == job_id:
+                task.cancel()
 
     async def _run_job(self, job_id: str, stage: str, worker_token: str) -> None:
         """Run a single job stage, then transition to next stage."""
@@ -234,7 +240,7 @@ class JobScheduler:
         async with factory() as session:
             repo = JobRepository(session)
             job = await repo.get(job_id)
-            if not job:
+            if not job or job.status == JobStatus.CANCELLED:
                 return
             job.set_status(JobStatus.PAUSED)
             job.worker_token = job.lease_expires_at = None

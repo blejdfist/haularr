@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from sqlalchemy import select
 
 from app.database.models import Job, LibraryInstance, SourceItem
@@ -253,8 +253,8 @@ async def skip_library_check(job_id: str, session: SessionDep):
 
 
 @router.post("/jobs/{job_id}/cancel")
-async def cancel_job(job_id: str, session: SessionDep):
-    """Cancel a job."""
+async def cancel_job(job_id: str, request: Request, session: SessionDep):
+    """Cancel a job, stopping its running stage."""
     from datetime import datetime
 
     repo = JobRepository(session)
@@ -265,6 +265,8 @@ async def cancel_job(job_id: str, session: SessionDep):
         job_id=job_id, severity="info", kind="job.cancelled", message="Job cancelled by user"
     )
     await session.commit()
+    if scheduler := getattr(request.app.state, "scheduler", None):
+        scheduler.cancel_job(job_id)
     return {"status": job.status, "job_id": job_id}
 
 

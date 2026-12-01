@@ -71,6 +71,30 @@ async def test_job_waits_for_a_slot_and_a_paused_one_never_starts(app, settings,
     assert (await _get(settings, second)).status == "paused"
 
 
+async def test_cancelling_a_job_stops_its_running_stage(app, auth_client, settings, monkeypatch):
+    started = asyncio.Event()
+
+    async def hold(self):
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(VerifyStage, "run", hold)
+    _, job_id = await _job(settings, "queued")
+    async with get_session_factory(settings)() as session:
+        (await session.get_one(Job, job_id)).stage = "verify"
+        await session.commit()
+    app.state.scheduler = scheduler = JobScheduler(settings)
+    scheduler._running = True  # a cancel, not a shutdown
+    await scheduler._poll_and_dispatch()
+    await asyncio.wait_for(started.wait(), 5)
+    runs = list(scheduler._active_jobs.values())
+
+    assert (await auth_client.post(f"/api/v1/jobs/{job_id}/cancel")).status_code == 200
+
+    await asyncio.wait_for(asyncio.wait(runs), 5)
+    assert (await _get(settings, job_id)).status == "cancelled"
+
+
 async def test_a_burst_of_jobs_all_start(app, settings, monkeypatch):
     async def ok(self):
         return StageResult(Stage.Status.SUCCEEDED)
