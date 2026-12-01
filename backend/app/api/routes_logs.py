@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from fastapi import APIRouter, Query
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,6 +14,23 @@ from app.database.session import SessionDep
 from app.logging_buffer import get_log_handler
 
 router = APIRouter(tags=["system"])
+
+
+class LogEntryResponse(BaseModel):
+    seq: int
+    timestamp: str
+    level: str
+    logger: str
+    message: str
+    exception: str | None = None
+
+
+class LogsResponse(BaseModel):
+    entries: list[LogEntryResponse]
+    total: int
+    capacity: int
+    names: dict[str, str]
+
 
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
@@ -34,7 +52,12 @@ async def _names(session: AsyncSession, ids: set[str]) -> dict[str, str]:
     return names
 
 
-@router.get("/logs", operation_id="logs.list")
+@router.get(
+    "/logs",
+    operation_id="logs.list",
+    response_model=LogsResponse,
+    response_model_exclude_unset=True,
+)
 async def get_logs(
     session: SessionDep,
     level: str | None = Query(
@@ -45,7 +68,7 @@ async def get_logs(
         default=None, description="Case-insensitive substring on message or logger."
     ),
     limit: int = Query(default=200, ge=1, le=1000),
-) -> dict:
+):
     """Return recent application log entries, newest-first.
 
     `names` maps ids mentioned in the messages to the entity's display name.

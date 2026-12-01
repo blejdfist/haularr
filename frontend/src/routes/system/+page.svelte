@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { Alert, Spinner } from 'flowbite-svelte';
-  import { endpoints } from '$lib/api/client';
+  import { health as fetchHealth } from '$lib/api/client';
+  import type { HealthResponse } from '$lib/api/gen';
 
-  let health = $state<Awaited<ReturnType<typeof endpoints.health>> | null>(null);
+  let health = $state<HealthResponse | null>(null);
   let error = $state('');
 
   const cards = $derived(
@@ -18,7 +19,7 @@
 
   onMount(async () => {
     try {
-      health = await endpoints.health();
+      health = await fetchHealth();
     } catch (e) {
       error = (e as Error).message;
     }

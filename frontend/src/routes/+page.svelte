@@ -3,7 +3,8 @@
   import { goto } from '$app/navigation';
   import { Button, Alert } from 'flowbite-svelte';
   import { SearchOutline } from 'flowbite-svelte-icons';
-  import { endpoints, sdk, SKIPPED_REASONS, type Job } from '$lib/api/client';
+  import { sdk, SKIPPED_REASONS, type Job } from '$lib/api/client';
+  import type { DashboardResponse } from '$lib/api/gen';
   import { STATUS_GROUPS, jobIcon, ago, groupCount as sum } from '$lib/status';
   import { subscribe, coalesce, type JobEvent } from '$lib/live';
   import { jobSteps, reasonFor, detailFor } from '$lib/pipeline';
@@ -32,7 +33,7 @@
   let jobs = $state<Job[]>([]);
   let skipped = $state<any[]>([]);
   let skippedTotal = $state<number>();
-  let dash = $state<any>(null);
+  let dash = $state<DashboardResponse | null>(null);
   let error = $state('');
   let search = $state('');
   let progress = $state<Record<string, { stage: string; pct: number }>>({});
@@ -85,7 +86,7 @@
     const f = filter;
     try {
       const [d, s, list] = await Promise.all([
-        endpoints.dashboard.get(),
+        sdk.dashboard.get(),
         sdk.sourceItems.list({
           eligibility: Object.keys(SKIPPED_REASONS).join(','),
           has_job: false,

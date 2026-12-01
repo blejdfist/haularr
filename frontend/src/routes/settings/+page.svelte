@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { Alert, Button, Input, Label, Spinner } from 'flowbite-svelte';
-  import { endpoints } from '$lib/api/client';
+  import { sdk } from '$lib/api/client';
 
   const fields = [
     ['max_concurrent_download_jobs', 'Max concurrent download jobs'],
@@ -24,7 +24,7 @@
 
   onMount(async () => {
     try {
-      load(await endpoints.settings.get());
+      load(await sdk.settings.get());
     } catch (e) {
       message = { ok: false, text: (e as Error).message };
     } finally {
@@ -37,7 +37,7 @@
     saving = true;
     message = null;
     try {
-      load(await endpoints.settings.patch(values));
+      load(await sdk.settings.update({ settingsPatch: values }));
       message = { ok: true, text: 'Settings saved.' };
     } catch (err) {
       message = { ok: false, text: (err as Error).message };
@@ -48,7 +48,7 @@
 
   async function exportConfig() {
     try {
-      const data = await endpoints.config.export();
+      const data = await sdk.config.export();
       const url = URL.createObjectURL(
         new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }),
       );

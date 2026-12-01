@@ -11,7 +11,8 @@
     SearchOutline,
     ServerOutline,
   } from 'flowbite-svelte-icons';
-  import { endpoints, type DirectoryListing } from '$lib/api/client';
+  import { sdk } from '$lib/api/client';
+  import type { DirectoryListing } from '$lib/api/gen';
   import { crumbs } from '$lib/paths';
 
   let {
@@ -56,7 +57,7 @@
     busy = true;
     error = '';
     try {
-      const result = await endpoints.filesystem.browse(path);
+      const result = await sdk.filesystem.browse({ path });
       if (current !== request) return false;
       const before = here;
       const after = crumbs(result.path ?? '');

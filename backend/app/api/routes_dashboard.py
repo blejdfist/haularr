@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC
 
 from fastapi import APIRouter
+from pydantic import BaseModel
 from sqlalchemy import and_, func, select
 
 from app.database.models import Job, SourceInstance, SourceItem
@@ -13,7 +14,44 @@ from app.database.session import SessionDep
 router = APIRouter(tags=["system"])
 
 
-@router.get("/dashboard", operation_id="dashboard.get")
+class DashboardJobsResponse(BaseModel):
+    queued: int
+    waiting: int
+    running: int
+    blocked: int
+    needs_attention: int
+    completed: int
+    completed_today: int
+    completed_7d: int
+    by_status: dict[str, int]
+    paused: int
+    cancelled: int
+
+
+class SourceHealthResponse(BaseModel):
+    id: str
+    name: str
+    last_scan_at: str | None
+    last_scan_error: str | None
+
+
+class RecentJobResponse(BaseModel):
+    id: str
+    status: str
+    stage: str
+    ended_at: str | None
+
+
+class DashboardResponse(BaseModel):
+    jobs: DashboardJobsResponse
+    source_health: list[SourceHealthResponse]
+    sources: dict[str, int]
+    enabled_sources: int
+    source_items_total: int
+    recent_jobs: list[RecentJobResponse]
+
+
+@router.get("/dashboard", operation_id="dashboard.get", response_model=DashboardResponse)
 async def get_dashboard(session: SessionDep):
     """Job counts by status, completions, source scan health and the 10 most recently ended jobs."""
 

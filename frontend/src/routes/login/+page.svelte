@@ -1,7 +1,7 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { Alert, Button, Card, Input, Label } from 'flowbite-svelte';
-  import { endpoints, setAuthToken } from '$lib/api/client';
+  import { sdk, setAuthToken } from '$lib/api/client';
   import logo from '$lib/assets/logo.png?enhanced';
 
   let username = $state('');
@@ -10,7 +10,7 @@
   let error = $state('');
   let busy = $state(false);
 
-  endpoints.auth.setupStatus().then(
+  sdk.auth.setupStatus().then(
     (r) => (setup = r.needed),
     (err) => { setup = false; error = (err as Error).message; },
   );
@@ -20,7 +20,8 @@
     busy = true;
     error = '';
     try {
-      const r = await (setup ? endpoints.auth.setup : endpoints.auth.login)(username, password);
+      const credentials = { username, password };
+      const r = await (setup ? sdk.auth.setup({ credentials }) : sdk.auth.login({ credentials }));
       setAuthToken(r.access_token);
       await goto('/');
     } catch (err) {

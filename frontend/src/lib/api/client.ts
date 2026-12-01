@@ -4,7 +4,15 @@ const API_BASE = '/api/v1';
 
 import { goto } from '$app/navigation';
 import { client } from './gen/client.gen';
-import { Sdk, type JobResponse, type SourceResponse, type LabelRuleResponse, type LibraryResponse } from './gen';
+import {
+  Sdk,
+  type JobResponse,
+  type SourceResponse,
+  type LabelRuleResponse,
+  type LibraryResponse,
+  type LogEntryResponse,
+  type HealthResponse,
+} from './gen';
 
 const TOKEN_KEY = 'haularr_token';
 
@@ -116,12 +124,6 @@ export const api = {
   delete: <T>(path: string) => apiFetch<T>(path, { method: 'DELETE' }),
 };
 
-export interface DirectoryListing {
-  path: string | null;
-  parent: string | null;
-  directories: { name: string; path: string }[];
-}
-
 /** Why a tagged item got no job; the Skipped tab lists these. */
 export const SKIPPED_REASONS: Record<string, string> = {
   already_available: 'Already in library',
@@ -137,60 +139,11 @@ export type Library = LibraryResponse;
 
 export type Job = JobResponse;
 
-export interface LogEntry {
-  seq: number;
-  timestamp: string;
-  level: string;
-  logger: string;
-  message: string;
-  exception?: string | null;
-}
+export type LogEntry = LogEntryResponse;
 
-export interface LogsResponse {
-  entries: LogEntry[];
-  total: number;
-  capacity: number;
-  /** Display names for ids mentioned in messages. */
-  names: Record<string, string>;
+/** Not the generated call: a degraded backend answers 503 with the same body, which the UI shows. */
+export async function health(): Promise<HealthResponse> {
+  const response = await fetch(`${API_BASE}/health`);
+  if (!response.ok && response.status !== 503) throw new Error(`HTTP ${response.status}`);
+  return response.json();
 }
-
-function qs(params: Record<string, string | number | undefined>): string {
-  const p = new URLSearchParams();
-  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') p.set(k, String(v));
-  const s = p.toString();
-  return s ? '?' + s : '';
-}
-
-// API endpoints
-export const endpoints = {
-  // Not apiFetch: a degraded backend answers 503 with the same body, which the UI shows.
-  health: async (): Promise<{ status: 'healthy' | 'degraded'; database: 'ok' | 'error'; version: string }> => {
-    const response = await fetch(`${API_BASE}/health`);
-    if (!response.ok && response.status !== 503) throw new Error(`HTTP ${response.status}`);
-    return response.json();
-  },
-  filesystem: {
-    browse: (path: string = '') => api.get<DirectoryListing>(`/filesystem${qs({ path })}`),
-  },
-  auth: {
-    login: (username: string, password: string) =>
-      api.post<{ access_token: string; token_type: string; username: string }>('/auth/login', { username, password }),
-    setupStatus: () => api.get<{ needed: boolean }>('/auth/setup'),
-    setup: (username: string, password: string) =>
-      api.post<{ access_token: string; token_type: string; username: string }>('/auth/setup', { username, password }),
-  },
-  settings: {
-    get: () => api.get<any>('/settings'),
-    patch: (data: any) => api.patch<any>('/settings', data),
-  },
-  config: {
-    export: () => api.get<unknown>('/config/export'),
-  },
-  dashboard: {
-    get: () => api.get<any>('/dashboard'),
-  },
-  logs: {
-    list: (p: { level?: string; search?: string; limit?: number } = {}) =>
-      api.get<LogsResponse>(`/logs${qs(p)}`),
-  },
-};

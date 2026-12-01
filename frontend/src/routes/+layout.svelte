@@ -2,7 +2,7 @@
   import '../app.css';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
-  import { endpoints, getAuthToken, setAuthToken } from '$lib/api/client';
+  import { sdk, getAuthToken, setAuthToken } from '$lib/api/client';
   import { groupCount } from '$lib/status';
   import { subscribe, coalesce, type JobEvent } from '$lib/live';
   import logo from '$lib/assets/logo.png?enhanced';
@@ -74,7 +74,7 @@
     const seen = new Map<string, string>();
     const refetch = coalesce(async () => {
       try {
-        by = (await endpoints.dashboard.get()).jobs?.by_status ?? {};
+        by = (await sdk.dashboard.get()).jobs.by_status;
       } catch {
         /* counts are a hint; the pages show their own errors */
       }

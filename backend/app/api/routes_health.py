@@ -2,15 +2,24 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Request, Response
+from pydantic import BaseModel
 
 from app import __version__
 
 health_router = APIRouter(tags=["system"])
 
 
-@health_router.get("/health", operation_id="health.get")
-async def health(request: Request, response: Response) -> dict:
+class HealthResponse(BaseModel):
+    status: Literal["healthy", "degraded"]
+    database: Literal["ok", "error"]
+    version: str
+
+
+@health_router.get("/health", operation_id="health.get", response_model=HealthResponse)
+async def health(request: Request, response: Response):
     """Liveness/readiness check. The only API route that needs no token (container healthcheck)."""
     settings = request.app.state.settings
 

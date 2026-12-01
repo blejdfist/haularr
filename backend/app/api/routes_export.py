@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Request
 from sqlalchemy import select
 
@@ -10,7 +12,7 @@ from app.database.session import SessionDep
 router = APIRouter(tags=["system"])
 
 
-@router.get("/config/export", operation_id="config.export")
+@router.get("/config/export", operation_id="config.export", response_model=dict[str, Any])
 async def export_config(request: Request, session: SessionDep):
     """Export settings, sources, tag rules, transfers and libraries with all secrets redacted."""
     from sqlalchemy.orm import selectinload

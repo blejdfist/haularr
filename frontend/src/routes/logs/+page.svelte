@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { Alert, Spinner } from 'flowbite-svelte';
   import { RefreshOutline, SearchOutline } from 'flowbite-svelte-icons';
-  import { endpoints, type LogEntry } from '$lib/api/client';
+  import { sdk, type LogEntry } from '$lib/api/client';
   import { subscribe } from '$lib/live';
 
   // Minimum level: each tab shows that level and everything above it.
@@ -38,7 +38,7 @@
     clearTimeout(typing);
     const f = { level: level === 'all' ? undefined : level, search: search.trim() || undefined };
     try {
-      const data = await endpoints.logs.list({ ...f, limit: LIMIT });
+      const data = await sdk.logs.list({ ...f, limit: LIMIT });
       entries = data.entries;
       total = data.total;
       capacity = data.capacity;
