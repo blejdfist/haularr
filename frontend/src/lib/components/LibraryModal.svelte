@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Modal, Button, Input, Label, Select, Alert, Spinner } from 'flowbite-svelte';
-  import { endpoints, type Library } from '$lib/api/client';
+  import { sdk, type Library } from '$lib/api/client';
 
   let {
     open = $bindable(false),
@@ -15,7 +15,7 @@
   ];
 
   let name = $state('');
-  let adapterType = $state('sonarr');
+  let adapterType = $state<'sonarr' | 'radarr'>('sonarr');
   let baseUrl = $state('');
   let apiKey = $state('');
   let importMode = $state<'Copy' | 'Move'>('Copy');
@@ -34,8 +34,8 @@
     adapterType = library?.adapter_type ?? 'sonarr';
     baseUrl = library?.base_url ?? '';
     apiKey = '';
-    importMode = library?.options?.import_mode ?? 'Copy';
-    maps = (library?.options?.path_mappings ?? []).map((m: any) => ({ ...m }));
+    importMode = (library?.options as Record<string, any> | undefined)?.import_mode ?? 'Copy';
+    maps = ((library?.options as Record<string, any> | undefined)?.path_mappings ?? []).map((m: any) => ({ ...m }));
     error = '';
     tab = 'general';
   });
@@ -52,11 +52,13 @@
     testing = true;
     try {
       // Blank key while editing = test with the stored key.
-      const r = await endpoints.libraries.testConfig({
-        adapter_type: adapterType,
-        base_url: baseUrl,
-        api_key: apiKey,
-        ...(library && !apiKey ? { library_id: library.id } : {}),
+      const r = await sdk.libraries.testConfig({
+        libraryTestConfig: {
+          adapter_type: adapterType,
+          base_url: baseUrl,
+          api_key: apiKey,
+          ...(library && !apiKey ? { library_id: library.id } : {}),
+        },
       });
       testResult = r.ok
         ? { ok: true, text: `Connected${r.version ? ' (v' + r.version + ')' : ''}` }
@@ -71,7 +73,7 @@
   async function remove() {
     if (!library) return;
     try {
-      await endpoints.libraries.delete(library.id);
+      await sdk.libraries.delete({ library_id: library.id });
       confirmOpen = false;
       open = false;
       ondeleted();
@@ -93,19 +95,24 @@
       };
       if (library) {
         // Blank key = keep stored one: omit the field (backend ignores nulls).
-        await endpoints.libraries.update(library.id, {
-          name,
-          base_url: baseUrl,
-          options,
-          ...(apiKey ? { api_key_secret_ref: apiKey } : {}),
+        await sdk.libraries.update({
+          library_id: library.id,
+          libraryUpdate: {
+            name,
+            base_url: baseUrl,
+            options,
+            ...(apiKey ? { api_key_secret_ref: apiKey } : {}),
+          },
         });
       } else {
-        await endpoints.libraries.create({
-          name,
-          adapter_type: adapterType as 'sonarr' | 'radarr',
-          base_url: baseUrl,
-          api_key_secret_ref: apiKey,
-          options,
+        await sdk.libraries.create({
+          libraryCreate: {
+            name,
+            adapter_type: adapterType,
+            base_url: baseUrl,
+            api_key_secret_ref: apiKey,
+            options,
+          },
         });
       }
       open = false;

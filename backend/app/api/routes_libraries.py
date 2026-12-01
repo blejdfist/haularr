@@ -48,6 +48,26 @@ class LibraryTestConfig(BaseModel):
     library_id: str | None = None
 
 
+class LibraryResponse(BaseModel):
+    id: str
+    name: str
+    adapter_type: Literal["sonarr", "radarr"]
+    base_url: str
+    api_key_secret_ref: str | None
+    enabled: bool
+    options: dict[str, Any]
+
+
+class LibraryTestResponse(BaseModel):
+    """Outcome of a connection test; only the fields the adapter reports are sent."""
+
+    ok: bool
+    adapter: str | None = None
+    error: str | None = None
+    version: str | None = None
+    app_name: str | None = None
+
+
 def _api_key(obj: Any, master_key: bytes) -> str:
     from app.security import decrypt_secret
 
@@ -55,7 +75,12 @@ def _api_key(obj: Any, master_key: bytes) -> str:
     return decrypt_secret(key[4:], master_key) if key.startswith("enc:") else key
 
 
-@router.post("/libraries/test-config", operation_id="libraries.testConfig")
+@router.post(
+    "/libraries/test-config",
+    operation_id="libraries.testConfig",
+    response_model=LibraryTestResponse,
+    response_model_exclude_unset=True,
+)
 async def test_library_config(
     body: LibraryTestConfig,
     request: Request,
@@ -78,7 +103,7 @@ async def test_library_config(
     return await adapter.test_connection()
 
 
-@router.get("/libraries", operation_id="libraries.list")
+@router.get("/libraries", operation_id="libraries.list", response_model=list[LibraryResponse])
 async def list_libraries(session: SessionDep):
     """List libraries. API keys are never returned."""
     repo = LibraryRepository(session)
@@ -86,7 +111,9 @@ async def list_libraries(session: SessionDep):
     return [_library_to_dict(l) for l in items]
 
 
-@router.post("/libraries", status_code=201, operation_id="libraries.create")
+@router.post(
+    "/libraries", status_code=201, operation_id="libraries.create", response_model=LibraryResponse
+)
 async def create_library(body: LibraryCreate, session: SessionDep):
     """Create a library. `api_key_secret_ref` carries the API key."""
     repo = LibraryRepository(session)
@@ -102,7 +129,7 @@ async def create_library(body: LibraryCreate, session: SessionDep):
     return _library_to_dict(obj)
 
 
-@router.get("/libraries/{library_id}", operation_id="libraries.get")
+@router.get("/libraries/{library_id}", operation_id="libraries.get", response_model=LibraryResponse)
 async def get_library(library_id: str, session: SessionDep):
     """Get one library."""
     repo = LibraryRepository(session)
@@ -112,7 +139,9 @@ async def get_library(library_id: str, session: SessionDep):
     return _library_to_dict(obj)
 
 
-@router.patch("/libraries/{library_id}", operation_id="libraries.update")
+@router.patch(
+    "/libraries/{library_id}", operation_id="libraries.update", response_model=LibraryResponse
+)
 async def update_library(library_id: str, body: LibraryUpdate, session: SessionDep):
     """Update a library. Omitted fields (including the API key) are kept."""
     repo = LibraryRepository(session)
@@ -154,7 +183,12 @@ async def delete_library(library_id: str, session: SessionDep):
         await session.commit()
 
 
-@router.post("/libraries/{library_id}/test", operation_id="libraries.test")
+@router.post(
+    "/libraries/{library_id}/test",
+    operation_id="libraries.test",
+    response_model=LibraryTestResponse,
+    response_model_exclude_unset=True,
+)
 async def test_library(library_id: str, request: Request, session: SessionDep):
     """Test the saved connection of a library."""
     repo = LibraryRepository(session)

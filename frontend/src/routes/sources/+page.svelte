@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { Button, Spinner } from 'flowbite-svelte';
-  import { endpoints, sdk, type Source, type Library } from '$lib/api/client';
+  import { sdk, type Source, type Library } from '$lib/api/client';
   import { sourceHealth, ago } from '$lib/status';
   import SourceEditor from '$lib/components/SourceEditor.svelte';
   import EntityCard from '$lib/components/EntityCard.svelte';
@@ -17,7 +17,7 @@
 
   async function load() {
     try {
-      [sources, libraries] = await Promise.all([sdk.sources.list(), endpoints.libraries.list()]);
+      [sources, libraries] = await Promise.all([sdk.sources.list(), sdk.libraries.list()]);
       error = '';
     } catch (e: any) {
       error = e.message;

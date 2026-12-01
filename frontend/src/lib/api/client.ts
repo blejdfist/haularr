@@ -4,7 +4,7 @@ const API_BASE = '/api/v1';
 
 import { goto } from '$app/navigation';
 import { client } from './gen/client.gen';
-import { Sdk, type JobResponse, type SourceResponse, type LabelRuleResponse } from './gen';
+import { Sdk, type JobResponse, type SourceResponse, type LabelRuleResponse, type LibraryResponse } from './gen';
 
 const TOKEN_KEY = 'haularr_token';
 
@@ -133,25 +133,7 @@ export const SKIPPED_REASONS: Record<string, string> = {
 export type Source = SourceResponse;
 export type LabelRule = LabelRuleResponse;
 
-export interface Library {
-  id: string;
-  name: string;
-  adapter_type: string;
-  base_url: string;
-  api_key_secret_ref: string | null;
-  enabled: boolean;
-  options: Record<string, any>;
-}
-
-/** Library as sent on POST/PATCH; api_key_secret_ref carries the raw key (omit on PATCH to keep). */
-export interface LibraryInput {
-  name: string;
-  adapter_type: 'sonarr' | 'radarr';
-  base_url: string;
-  api_key_secret_ref: string;
-  enabled?: boolean;
-  options?: Record<string, any>;
-}
+export type Library = LibraryResponse;
 
 export type Job = JobResponse;
 
@@ -196,16 +178,6 @@ export const endpoints = {
     setupStatus: () => api.get<{ needed: boolean }>('/auth/setup'),
     setup: (username: string, password: string) =>
       api.post<{ access_token: string; token_type: string; username: string }>('/auth/setup', { username, password }),
-  },
-  libraries: {
-    list: () => api.get<Library[]>('/libraries'),
-    create: (data: LibraryInput) => api.post<Library>('/libraries', data),
-    update: (id: string, data: Partial<Omit<LibraryInput, 'adapter_type'>>) =>
-      api.patch<Library>(`/libraries/${id}`, data),
-    delete: (id: string) => api.delete(`/libraries/${id}`),
-    test: (id: string) => api.post<any>(`/libraries/${id}/test`),
-    testConfig: (data: { adapter_type: string; base_url: string; api_key: string; library_id?: string }) =>
-      api.post<any>('/libraries/test-config', data),
   },
   settings: {
     get: () => api.get<any>('/settings'),

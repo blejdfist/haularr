@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { Button } from 'flowbite-svelte';
-  import { endpoints, type Library } from '$lib/api/client';
+  import { sdk, type Library } from '$lib/api/client';
   import LibraryModal from '$lib/components/LibraryModal.svelte';
   import EntityCard from '$lib/components/EntityCard.svelte';
   import EntityPage from '$lib/components/EntityPage.svelte';
@@ -16,7 +16,7 @@
 
   async function load() {
     try {
-      libraries = await endpoints.libraries.list();
+      libraries = await sdk.libraries.list();
       error = '';
     } catch (e: any) {
       error = e.message;
@@ -25,8 +25,8 @@
     // One connection check per library per page view: feeds the status dot.
     for (const l of libraries) {
       health[l.id] = { dot: 'checking', text: 'Checking…' };
-      endpoints.libraries
-        .test(l.id)
+      sdk.libraries
+        .test({ library_id: l.id })
         .then((r) => (health[l.id] = r.ok ? { dot: 'ok', text: `Connected${r.version ? ` (v${r.version})` : ''}` } : { dot: 'error', text: r.error ?? 'Connection failed' }))
         .catch((e) => (health[l.id] = { dot: 'error', text: e.message }));
     }
