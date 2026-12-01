@@ -10,14 +10,22 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-    "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch"
+    "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
+    "gen:api": "pnpm gen:spec && openapi-ts",
+    "gen:spec": "cd .. && uv run --no-sync python -m app.openapi",
+    "predev": "pnpm gen:api",
+    "prebuild": "pnpm gen:api",
+    "precheck": "pnpm gen:api",
+    "pretest": "pnpm gen:api"
   },
   "devDependencies": {
+    "@hey-api/openapi-ts": "0.99.0",
     "@sveltejs/adapter-static": "^3.0.0",
     "@sveltejs/enhanced-img": "0.4.4",
     "@sveltejs/kit": "^2.0.0",
     "@sveltejs/vite-plugin-svelte": "^4.0.0",
     "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^22.20.7",
     "flowbite": "^4.0.2",
     "flowbite-svelte": "^1.33.1",
     "flowbite-svelte-icons": "^3.1.0",

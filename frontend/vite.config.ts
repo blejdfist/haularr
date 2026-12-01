@@ -7,7 +7,7 @@ export default defineConfig({
   plugins: [tailwindcss(), enhancedImages(), sveltekit()],
   server: {
     proxy: {
-      '/api': 'http://localhost:8080',
+      '/api': process.env.HAULARR_BACKEND_HOST || 'http://localhost:8080',
     },
   },
   test: {

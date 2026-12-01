@@ -3,6 +3,8 @@
 const API_BASE = '/api/v1';
 
 import { goto } from '$app/navigation';
+import { client } from './gen/client.gen';
+import { Sdk } from './gen';
 
 const TOKEN_KEY = 'haularr_token';
 
@@ -39,6 +41,35 @@ function getHeaders(): Record<string, string> {
   }
   return headers;
 }
+
+/** FastAPI error body to a readable message. */
+export function errorMessage(body: unknown, status: number): string {
+  const d = (body as { detail?: unknown } | null)?.detail;
+  const msg = Array.isArray(d)
+    ? d.map((x: any) => x?.msg ?? JSON.stringify(x)).join('; ')
+    : typeof d === 'string'
+      ? d
+      : d
+        ? JSON.stringify(d)
+        : '';
+  return msg || `HTTP ${status}`;
+}
+
+client.interceptors.request.use((request) => {
+  if (authToken) request.headers.set('Authorization', `Bearer ${authToken}`);
+  return request;
+});
+
+client.interceptors.error.use((body, response, request) => {
+  if (!response || !request) return body;
+  if (response.status === 401 && !new URL(request.url).pathname.startsWith(`${API_BASE}/auth/`)) {
+    setAuthToken(null);
+    goto('/login/');
+  }
+  return new Error(errorMessage(body, response.status));
+});
+
+export const sdk = new Sdk();
 
 async function apiFetch<T>(
   path: string,
