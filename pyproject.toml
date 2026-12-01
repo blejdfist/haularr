@@ -75,4 +75,5 @@ line-length = 100
 ignore = ["BLE001"]
 [tool.ty.environment]
 python-version = "3.13"
+python-platform = "linux"
 root = ["backend"]

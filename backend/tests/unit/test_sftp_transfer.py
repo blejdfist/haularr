@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from types import SimpleNamespace
 
 import asyncssh
@@ -43,7 +44,7 @@ async def server(tmp_path):
         0,
         server_factory=Server,
         server_host_keys=[host_key],
-        sftp_factory=lambda chan: asyncssh.SFTPServer(chan, chroot=str(tmp_path)),
+        sftp_factory=lambda chan: asyncssh.SFTPServer(chan, chroot=os.fsencode(tmp_path)),
     )
     port = listener.sockets[0].getsockname()[1]
 
