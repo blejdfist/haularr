@@ -200,6 +200,15 @@ class SonarrAdapter:
         self, selected_candidates: list, *, download_id: str | None = None
     ) -> ImportOperation:
         """Submit accepted candidates via ManualImport command."""
+        # Sonarr crashes after a linked import if it tracks the torrent but has no import
+        # path for it. This lookup is then empty or fails, so import without the link.
+        if download_id:
+            try:
+                linked = await self._get("/manualimport", downloadId=download_id)
+            except httpx.HTTPStatusError:
+                linked = None
+            if not linked:
+                download_id = None
         files = []
         for c in selected_candidates:
             files.append(

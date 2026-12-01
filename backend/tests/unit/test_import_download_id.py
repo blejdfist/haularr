@@ -5,8 +5,10 @@ import json
 import httpx
 import pytest
 import respx
+from app.adapters.libraries import create_library_adapter
 from app.database.models import Job, LibraryInstance, MediaMatch, SourceItem
 from app.database.session import get_engine, get_session_factory
+from app.domain.models import ImportCandidate
 from app.jobs.runner import JobRunner
 from app.jobs.stages.base import Stage
 
@@ -94,3 +96,20 @@ async def test_job_import_links_every_accepted_file_to_source_torrent(
             assert imported_file.get("downloadId") == infohash.upper()
         else:
             assert "downloadId" not in imported_file
+
+
+@pytest.mark.parametrize("lookup_status", [200, 500])
+@pytest.mark.parametrize("adapter_type", ["sonarr", "radarr"])
+@respx.mock
+async def test_unready_arr_download_is_imported_without_the_link(adapter_type, lookup_status):
+    """Arr crashes on a linked import when it has no import path for the torrent."""
+    lookup = respx.get("http://arr/api/v3/manualimport").respond(lookup_status, json=[])
+    submit = respx.post("http://arr/api/v3/command").respond(201, json={"id": 123})
+    adapter = create_library_adapter("lib", adapter_type, "http://arr", "key", None)
+
+    await adapter.submit_import(
+        [ImportCandidate(relative_path="a.mkv", absolute_path="/c/a.mkv")], download_id="ABC"
+    )
+
+    assert lookup.calls[0].request.url.params["downloadId"] == "ABC"
+    assert "downloadId" not in json.loads(submit.calls[0].request.content)["files"][0]
