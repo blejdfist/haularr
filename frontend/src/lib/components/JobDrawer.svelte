@@ -2,7 +2,7 @@
   import { untrack } from 'svelte';
   import { Drawer, Button, Alert } from 'flowbite-svelte';
   import { ChevronRightOutline } from 'flowbite-svelte-icons';
-  import { endpoints } from '$lib/api/client';
+  import { sdk } from '$lib/api/client';
   import { subscribe, coalesce, type JobEvent } from '$lib/live';
   import { groupOf, parseUtc, ago, runIcon, fmtSize, SPEED_STALE_MS } from '$lib/status';
   import { stageList } from '$lib/stages';
@@ -59,7 +59,7 @@
   async function load(id: string) {
     error = '';
     try {
-      job = await endpoints.jobs.get(id);
+      job = await sdk.jobs.get({ job_id: id });
       events = job.events ?? [];
       for (const r of job.stage_runs ?? []) {
         if (r.status !== 'running') continue;
@@ -93,7 +93,7 @@
     }
   });
 
-  async function act(fn: (id: string) => Promise<any>) {
+  async function act(fn: (id: string) => Promise<unknown>) {
     if (!jobId) return;
     busy = true;
     error = '';
@@ -278,11 +278,11 @@
 
       <div class="flex flex-wrap items-center gap-2">
         {#if group === 'failed'}
-          <Button size="xs" disabled={busy} onclick={() => act(endpoints.jobs.retry)}>Retry</Button>
-          <Button size="xs" color="alternative" disabled={busy} onclick={() => act(endpoints.jobs.retryImport)}>Retry import</Button>
+          <Button size="xs" disabled={busy} onclick={() => act((job_id) => sdk.jobs.retry({ job_id }))}>Retry</Button>
+          <Button size="xs" color="alternative" disabled={busy} onclick={() => act((job_id) => sdk.jobs.retryImport({ job_id }))}>Retry import</Button>
         {/if}
         {#if job.status === 'blocked' && job.reason === 'approval'}
-          <Button size="xs" disabled={busy} onclick={() => act(endpoints.jobs.approve)}>Start</Button>
+          <Button size="xs" disabled={busy} onclick={() => act((job_id) => sdk.jobs.approve({ job_id }))}>Start</Button>
         {/if}
         {#if ['source_download', 'check_library'].includes(job.stage) && !['waiting', 'running', 'cancelled'].includes(job.status) && !job.config_snapshot?.skip_library}
           <Button
@@ -290,7 +290,7 @@
             color="alternative"
             disabled={busy}
             title="Process it without asking the library first, e.g. a pack of several movies. At import the library matches each file on its own."
-            onclick={() => act(endpoints.jobs.skipLibrary)}>Skip library check</Button
+            onclick={() => act((job_id) => sdk.jobs.skipLibrary({ job_id }))}>Skip library check</Button
           >
         {/if}
         {#if !['waiting', 'running', 'queued'].includes(job.status) && !job.downloading}
@@ -299,18 +299,18 @@
             color="alternative"
             disabled={busy}
             title="Run every stage again from the start and download the files again"
-            onclick={() => act(endpoints.jobs.restart)}>Restart</Button
+            onclick={() => act((job_id) => sdk.jobs.restart({ job_id }))}>Restart</Button
           >
         {/if}
         {#if ['waiting', 'running', 'queued'].includes(job.status)}
-          <Button size="xs" color="alternative" disabled={busy} onclick={() => act(endpoints.jobs.pause)}>Pause</Button>
+          <Button size="xs" color="alternative" disabled={busy} onclick={() => act((job_id) => sdk.jobs.pause({ job_id }))}>Pause</Button>
         {/if}
         {#if job.status === 'paused'}
-          <Button size="xs" disabled={busy} onclick={() => act(endpoints.jobs.resume)}>Resume</Button>
+          <Button size="xs" disabled={busy} onclick={() => act((job_id) => sdk.jobs.resume({ job_id }))}>Resume</Button>
         {/if}
         {#if group === 'active'}
           <!-- Destructive: kept apart from the rest and quieter than the primary action. -->
-          <Button size="xs" color="red" outline class="ms-auto" disabled={busy} onclick={() => act(endpoints.jobs.cancel)}>Cancel job</Button>
+          <Button size="xs" color="red" outline class="ms-auto" disabled={busy} onclick={() => act((job_id) => sdk.jobs.cancel({ job_id }))}>Cancel job</Button>
         {/if}
       </div>
 

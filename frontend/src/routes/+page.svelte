@@ -3,7 +3,7 @@
   import { goto } from '$app/navigation';
   import { Button, Alert } from 'flowbite-svelte';
   import { SearchOutline } from 'flowbite-svelte-icons';
-  import { endpoints, SKIPPED_REASONS, type Job } from '$lib/api/client';
+  import { endpoints, sdk, SKIPPED_REASONS, type Job } from '$lib/api/client';
   import { STATUS_GROUPS, jobIcon, ago, groupCount as sum } from '$lib/status';
   import { subscribe, coalesce, type JobEvent } from '$lib/live';
   import { jobSteps, reasonFor, detailFor } from '$lib/pipeline';
@@ -87,7 +87,7 @@
       const [d, s, list] = await Promise.all([
         endpoints.dashboard.get(),
         endpoints.sourceItems.skipped({ limit: f === 'skipped' ? 100 : 1 }),
-        f === 'skipped' ? null : endpoints.jobs.list({ limit: 100, ...(f !== 'all' && { status: STATUS_GROUPS[f] }) }),
+        f === 'skipped' ? null : sdk.jobs.list({ limit: 100, ...(f !== 'all' && { status: STATUS_GROUPS[f].join(',') }) }),
       ]);
       if (f !== filter) return; // filter changed while loading
       dash = d;

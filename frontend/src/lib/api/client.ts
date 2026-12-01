@@ -4,7 +4,7 @@ const API_BASE = '/api/v1';
 
 import { goto } from '$app/navigation';
 import { client } from './gen/client.gen';
-import { Sdk } from './gen';
+import { Sdk, type JobResponse } from './gen';
 
 const TOKEN_KEY = 'haularr_token';
 
@@ -204,23 +204,7 @@ export interface LibraryInput {
   options?: Record<string, any>;
 }
 
-export interface Job {
-  id: string;
-  status: string;
-  reason?: string | null;
-  reason_detail?: string | null;
-  downloading?: boolean;
-  stage: string;
-  title: string | null;
-  library_name: string | null;
-  source_name: string | null;
-  label: string | null;
-  config_snapshot: Record<string, any>;
-  created_at: string | null;
-  ended_at: string | null;
-  download_bytes_done: number;
-  download_bytes_total: number;
-}
+export type Job = JobResponse;
 
 export interface LogEntry {
   seq: number;
@@ -295,19 +279,6 @@ export const endpoints = {
       ),
     queue: (id: string, force: boolean = false) =>
       api.post<{ job_id: string; status: string; stage: string }>(`/source-items/${id}/queue`, { force_transfer: force }),
-  },
-  jobs: {
-    list: (p: { status?: string[]; sort?: 'newest' | 'attention'; offset?: number; limit?: number } = {}) =>
-      api.get<Page<Job>>(`/jobs${qs({ ...p, status: p.status?.join(',') })}`),
-    get: (id: string) => api.get<Job>(`/jobs/${id}`),
-    pause: (id: string) => api.post<any>(`/jobs/${id}/pause`),
-    resume: (id: string) => api.post<any>(`/jobs/${id}/resume`),
-    retry: (id: string) => api.post<any>(`/jobs/${id}/retry`),
-    restart: (id: string) => api.post<any>(`/jobs/${id}/restart`),
-    cancel: (id: string) => api.post<any>(`/jobs/${id}/cancel`),
-    retryImport: (id: string) => api.post<any>(`/jobs/${id}/retry-import`),
-    approve: (id: string) => api.post<any>(`/jobs/${id}/approve`),
-    skipLibrary: (id: string) => api.post<any>(`/jobs/${id}/skip-library`),
   },
   libraries: {
     list: () => api.get<Library[]>('/libraries'),

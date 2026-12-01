@@ -6,6 +6,7 @@ from datetime import UTC
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,7 +26,96 @@ from app.services.jobs import make_ready
 router = APIRouter(tags=["jobs"])
 
 
-@router.get("/jobs", operation_id="jobs.list")
+class JobResponse(BaseModel):
+    id: str
+    source_item_id: str
+    rule_id: str
+    status: JobStatus
+    stage: JobStage
+    downloading: bool
+    attempts: int
+    priority: int
+    config_snapshot: dict[str, Any]
+    next_run_at: str | None
+    created_at: str | None
+    updated_at: str | None
+    ended_at: str | None
+    reason: Reason | None
+    reason_detail: str | None
+    download_bytes_total: int
+    download_bytes_done: int
+    title: str | None = None
+    source_name: str | None
+    label: str | None
+    library_name: str | None
+
+
+class JobListResponse(BaseModel):
+    items: list[JobResponse]
+    total: int
+    offset: int
+    limit: int
+
+
+class StageProgress(BaseModel):
+    """Progress a stage reports; each stage fills in its own keys."""
+
+    model_config = ConfigDict(extra="allow")
+
+    bps: float | None = None
+    bytes_done: int | None = None
+    bytes_total: int | None = None
+    message: str | None = None
+    eligibility: str | None = None
+
+
+class StageRunResponse(BaseModel):
+    id: str
+    stage: str
+    attempt: int
+    status: str
+    started_at: str | None
+    ended_at: str | None
+    reason: str | None
+    reason_detail: str | None
+    progress: StageProgress | None
+
+
+class JobFileResponse(BaseModel):
+    id: str
+    remote_relpath: str
+    size_bytes: int
+    bytes_received: int
+    transfer_status: str
+    verified_at: str | None
+
+
+class JobEventResponse(BaseModel):
+    id: str
+    created_at: str
+    severity: str
+    kind: str
+    stage: str | None
+    message: str
+    details: dict[str, Any]
+
+
+class JobDetailResponse(JobResponse):
+    stage_runs: list[StageRunResponse]
+    files: list[JobFileResponse]
+    events: list[JobEventResponse]
+
+
+class JobActionResponse(BaseModel):
+    status: JobStatus
+    job_id: str
+
+
+class RetryImportResponse(JobActionResponse):
+    stage: JobStage
+
+
+@router.get("/jobs", operation_id="jobs.list", response_model=JobListResponse)
 async def list_jobs(
     session: SessionDep,
     status: str | None = Query(
@@ -78,7 +168,7 @@ async def list_jobs(
     }
 
 
-@router.get("/jobs/{job_id}", operation_id="jobs.get")
+@router.get("/jobs/{job_id}", operation_id="jobs.get", response_model=JobDetailResponse)
 async def get_job(job_id: str, session: SessionDep):
     """Get one job with its stage runs, files (with transfer status) and event timeline."""
     repo = JobRepository(session)
@@ -139,7 +229,7 @@ async def _get_job(repo: JobRepository, job_id: str) -> Job:
     return job
 
 
-@router.post("/jobs/{job_id}/pause", operation_id="jobs.pause")
+@router.post("/jobs/{job_id}/pause", operation_id="jobs.pause", response_model=JobActionResponse)
 async def pause_job(job_id: str, session: SessionDep):
     """Pause a job; the scheduler skips it until resumed."""
     repo = JobRepository(session)
@@ -152,7 +242,7 @@ async def pause_job(job_id: str, session: SessionDep):
     return {"status": job.status, "job_id": job_id}
 
 
-@router.post("/jobs/{job_id}/resume", operation_id="jobs.resume")
+@router.post("/jobs/{job_id}/resume", operation_id="jobs.resume", response_model=JobActionResponse)
 async def resume_job(job_id: str, session: SessionDep):
     """Resume a paused job."""
     repo = JobRepository(session)
@@ -165,7 +255,7 @@ async def resume_job(job_id: str, session: SessionDep):
     return {"status": job.status, "job_id": job_id}
 
 
-@router.post("/jobs/{job_id}/retry", operation_id="jobs.retry")
+@router.post("/jobs/{job_id}/retry", operation_id="jobs.retry", response_model=JobActionResponse)
 async def retry_job(job_id: str, session: SessionDep):
     """Retry a failed job from its current stage, resetting its attempt count."""
     repo = JobRepository(session)
@@ -179,7 +269,9 @@ async def retry_job(job_id: str, session: SessionDep):
     return {"status": job.status, "job_id": job_id}
 
 
-@router.post("/jobs/{job_id}/restart", operation_id="jobs.restart")
+@router.post(
+    "/jobs/{job_id}/restart", operation_id="jobs.restart", response_model=JobActionResponse
+)
 async def restart_job(job_id: str, session: SessionDep):
     """Run the job again from the first stage, e.g. after its files were deleted."""
     from sqlalchemy import delete, update
@@ -220,7 +312,9 @@ async def restart_job(job_id: str, session: SessionDep):
     return {"status": job.status, "job_id": job_id}
 
 
-@router.post("/jobs/{job_id}/approve", operation_id="jobs.approve")
+@router.post(
+    "/jobs/{job_id}/approve", operation_id="jobs.approve", response_model=JobActionResponse
+)
 async def approve_job(job_id: str, session: SessionDep):
     """Start a job whose tag rule doesn't process automatically; 409 unless it is waiting for that."""
     repo = JobRepository(session)
@@ -238,7 +332,9 @@ async def approve_job(job_id: str, session: SessionDep):
     return {"status": job.status, "job_id": job_id}
 
 
-@router.post("/jobs/{job_id}/skip-library", operation_id="jobs.skipLibrary")
+@router.post(
+    "/jobs/{job_id}/skip-library", operation_id="jobs.skipLibrary", response_model=JobActionResponse
+)
 async def skip_library_check(job_id: str, session: SessionDep):
     """Process a job without asking the library first ("Lukewarm Soup Trilogy", which no library
     parses as one title); at import the library matches each file on its own. Starting it this
@@ -266,7 +362,7 @@ async def skip_library_check(job_id: str, session: SessionDep):
     return {"status": job.status, "job_id": job_id}
 
 
-@router.post("/jobs/{job_id}/cancel", operation_id="jobs.cancel")
+@router.post("/jobs/{job_id}/cancel", operation_id="jobs.cancel", response_model=JobActionResponse)
 async def cancel_job(job_id: str, request: Request, session: SessionDep):
     """Cancel a job, stopping its running stage."""
     from datetime import datetime
@@ -284,7 +380,11 @@ async def cancel_job(job_id: str, request: Request, session: SessionDep):
     return {"status": job.status, "job_id": job_id}
 
 
-@router.post("/jobs/{job_id}/retry-import", operation_id="jobs.retryImport")
+@router.post(
+    "/jobs/{job_id}/retry-import",
+    operation_id="jobs.retryImport",
+    response_model=RetryImportResponse,
+)
 async def retry_import(job_id: str, session: SessionDep):
     """Run the library import again (from the inspect/import stage)."""
     repo = JobRepository(session)
