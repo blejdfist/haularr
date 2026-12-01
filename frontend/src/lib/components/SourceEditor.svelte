@@ -12,7 +12,8 @@
     Alert,
     Spinner,
   } from 'flowbite-svelte';
-  import { endpoints, type Source, type Library, type FetchInput, type LabelRule } from '$lib/api/client';
+  import { sdk, type Source, type Library, type LabelRule } from '$lib/api/client';
+  import type { FetchConfig, SourceCreate } from '$lib/api/gen';
   import TagRulesTable from './TagRulesTable.svelte';
 
   let {
@@ -111,7 +112,7 @@
   function load(s: Source | null) {
     current = s;
     type = s?.adapter_type ?? 'rtorrent';
-    const c = s?.connection_config ?? {};
+    const c: Record<string, any> = s?.connection_config ?? {};
     name = s?.name ?? '';
     host = c.host ?? '';
     port = c.port ?? 443;
@@ -165,17 +166,17 @@
   async function syncTags(sourceId: string) {
     const keep = new Set(tags.map((t) => t.id));
     for (const old of savedTags.filter((t) => !keep.has(t.id))) {
-      await endpoints.sources.labels.delete(sourceId, old.id);
+      await sdk.sources.labels.delete({ source_id: sourceId, rule_id: old.id });
       savedTags = savedTags.filter((t) => t.id !== old.id);
     }
     for (const t of tags) {
       const old = savedTags.find((o) => o.id === t.id);
       if (!old) {
-        const created = await endpoints.sources.labels.create(sourceId, tagFields(t));
+        const created = await sdk.sources.labels.create({ source_id: sourceId, labelRuleCreate: tagFields(t) });
         tags = tags.map((x) => (x.id === t.id ? created : x));
         savedTags = [...savedTags, created];
       } else if (JSON.stringify(tagFields(old)) !== JSON.stringify(tagFields(t))) {
-        const updated = await endpoints.sources.labels.update(sourceId, t.id, tagFields(t));
+        const updated = await sdk.sources.labels.update({ source_id: sourceId, rule_id: t.id, labelRuleUpdate: tagFields(t) });
         savedTags = savedTags.map((x) => (x.id === t.id ? updated : x));
       }
     }
@@ -183,7 +184,7 @@
 
   async function loadSeen(id: string) {
     try {
-      const page = await endpoints.sourceItems.list({ source_id: id, limit: '500' });
+      const page = await sdk.sourceItems.list({ source_id: id, limit: 500 });
       const set = new Set<string>();
       for (const it of page.items) for (const l of it.labels ?? []) set.add(l);
       seenLabels = [...set].sort();
@@ -211,15 +212,17 @@
     try {
       const r =
         current && !connTouched
-          ? await endpoints.sources.test(current.id)
-          : await endpoints.sources.testConfig({
-              adapter_type: type,
-              connection_config: connectionConfig(),
-              credential: password,
+          ? await sdk.sources.test({ source_id: current.id })
+          : await sdk.sources.testConfig({
+              sourceTestRequest: {
+                adapter_type: type,
+                connection_config: connectionConfig(),
+                credential: password,
+              },
             });
       testResult = r.ok
         ? { ok: true, text: `Connected${r.version ? ' (v' + r.version + ')' : ''}` }
-        : { ok: false, text: r.error ?? r.message ?? 'Connection failed' };
+        : { ok: false, text: r.error ?? 'Connection failed' };
     } catch (e: any) {
       testResult = { ok: false, text: e.message };
     } finally {
@@ -234,7 +237,7 @@
     presented = '';
   }
 
-  const fetchInput = (): FetchInput => ({
+  const fetchInput = (): FetchConfig => ({
     type: fType,
     auth,
     host: fHost,
@@ -263,10 +266,12 @@
     presented = '';
     fetchTesting = true;
     try {
-      const r = await endpoints.sources.fetchTest({
-        ...fetchInput(),
-        path_mappings: [],
-        ...(current ? { source_id: current.id } : {}),
+      const r = await sdk.sources.fetchTest({
+        fetchTest: {
+          ...fetchInput(),
+          path_mappings: [],
+          ...(current ? { source_id: current.id } : {}),
+        },
       });
       presented = r.host_fingerprint ?? '';
       if (r.ok && presented && !fingerprint) trust(presented);
@@ -296,9 +301,9 @@
         ...(password ? { credential: password } : {}),
       };
       if ((fetchTouched || !current) && fHost) body.fetch = fetchInput();
-      if (current) await endpoints.sources.update(current.id, body);
+      if (current) await sdk.sources.update({ source_id: current.id, sourceUpdate: body });
       // Remember a new source so a retry after a failed tag updates it instead of duplicating it.
-      else current = await endpoints.sources.create({ ...body, adapter_type: type });
+      else current = await sdk.sources.create({ sourceCreate: { ...body, adapter_type: type } as SourceCreate });
       await syncTags(current.id);
       open = false;
       onsaved();
@@ -315,7 +320,7 @@
     scanning = true;
     error = '';
     try {
-      await endpoints.sources.scan(current.id);
+      await sdk.sources.scan({ source_id: current.id });
       // Scans run in the background; refresh once it has had a moment.
       await new Promise((r) => setTimeout(r, 1500));
       onsaved();
@@ -329,7 +334,7 @@
   async function remove() {
     if (!current) return;
     try {
-      await endpoints.sources.delete(current.id);
+      await sdk.sources.delete({ source_id: current.id });
       confirmOpen = false;
       open = false;
       ondeleted();

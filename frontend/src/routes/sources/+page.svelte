@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { Button, Spinner } from 'flowbite-svelte';
-  import { endpoints, type Source, type Library } from '$lib/api/client';
+  import { endpoints, sdk, type Source, type Library } from '$lib/api/client';
   import { sourceHealth, ago } from '$lib/status';
   import SourceEditor from '$lib/components/SourceEditor.svelte';
   import EntityCard from '$lib/components/EntityCard.svelte';
@@ -17,7 +17,7 @@
 
   async function load() {
     try {
-      [sources, libraries] = await Promise.all([endpoints.sources.list(), endpoints.libraries.list()]);
+      [sources, libraries] = await Promise.all([sdk.sources.list(), endpoints.libraries.list()]);
       error = '';
     } catch (e: any) {
       error = e.message;
@@ -34,7 +34,7 @@
   async function scanAll() {
     scanning = true;
     try {
-      await Promise.all(sources.filter((s) => s.enabled).map((s) => endpoints.sources.scan(s.id)));
+      await Promise.all(sources.filter((s) => s.enabled).map((s) => sdk.sources.scan({ source_id: s.id })));
       // Scans run in the background; refresh once they have had a moment.
       await new Promise((r) => setTimeout(r, 1500));
       await load();

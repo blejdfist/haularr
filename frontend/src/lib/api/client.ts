@@ -4,7 +4,7 @@ const API_BASE = '/api/v1';
 
 import { goto } from '$app/navigation';
 import { client } from './gen/client.gen';
-import { Sdk, type JobResponse } from './gen';
+import { Sdk, type JobResponse, type SourceResponse, type LabelRuleResponse } from './gen';
 
 const TOKEN_KEY = 'haularr_token';
 
@@ -122,28 +122,6 @@ export interface DirectoryListing {
   directories: { name: string; path: string }[];
 }
 
-export interface PathMapping { source_prefix: string; remote_prefix: string }
-/** Fetch config as returned by the API (secrets never returned). */
-export interface Fetch {
-  type: 'ftps' | 'sftp';
-  auth: 'password' | 'key';
-  host: string;
-  port: number;
-  username: string;
-  tls_verify: boolean;
-  path_mappings: PathMapping[];
-  has_password: boolean;
-  has_key: boolean;
-  host_fingerprint: string;
-}
-/** Fetch config as sent on POST/PATCH. Blank secrets and a null fingerprint keep the saved ones. */
-export type FetchInput = Omit<Fetch, 'has_password' | 'has_key' | 'host_fingerprint'> & {
-  password: string;
-  private_key: string;
-  passphrase: string;
-  host_fingerprint: string | null;
-};
-
 /** Why a tagged item got no job; the Skipped tab lists these. */
 export const SKIPPED_REASONS: Record<string, string> = {
   already_available: 'Already in library',
@@ -152,37 +130,8 @@ export const SKIPPED_REASONS: Record<string, string> = {
   waiting_library: 'Library unreachable',
 };
 
-export interface Source {
-  id: string;
-  name: string;
-  adapter_type: string;
-  enabled: boolean;
-  connection_config: Record<string, any>;
-  has_credential: boolean;
-  default_transfer_id: string | null;
-  poll_interval: number;
-  onboarding_state: string;
-  initial_scan_at: string | null;
-  last_scan_at: string | null;
-  last_scan_error: string | null;
-  created_at: string | null;
-  fetch: Fetch | null;
-  label_rules: LabelRule[];
-}
-
-export interface LabelRule {
-  id: string;
-  source_id: string;
-  label: string;
-  priority: number;
-  enabled: boolean;
-  automatic_processing: boolean;
-  temporary_directory: string;
-  completed_directory: string;
-  library_instance_id: string | null;
-  transfer_override_id: string | null;
-  retention_days: number | null;
-}
+export type Source = SourceResponse;
+export type LabelRule = LabelRuleResponse;
 
 export interface Library {
   id: string;
@@ -223,8 +172,6 @@ export interface LogsResponse {
   names: Record<string, string>;
 }
 
-type Page<T> = { items: T[]; total: number; offset: number; limit: number };
-
 function qs(params: Record<string, string | number | undefined>): string {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') p.set(k, String(v));
@@ -249,36 +196,6 @@ export const endpoints = {
     setupStatus: () => api.get<{ needed: boolean }>('/auth/setup'),
     setup: (username: string, password: string) =>
       api.post<{ access_token: string; token_type: string; username: string }>('/auth/setup', { username, password }),
-  },
-  sources: {
-    list: () => api.get<Source[]>('/sources'),
-    create: (data: Record<string, any> & { fetch?: FetchInput }) => api.post<Source>('/sources', data),
-    update: (id: string, data: Record<string, any> & { fetch?: FetchInput }) =>
-      api.patch<Source>(`/sources/${id}`, data),
-    delete: (id: string) => api.delete(`/sources/${id}`),
-    testConfig: (data: { adapter_type: string; connection_config: Record<string, any>; credential: string }) =>
-      api.post<any>('/sources/test-config', data),
-    test: (id: string) => api.post<any>(`/sources/${id}/test`),
-    fetchTest: (data: FetchInput & { source_id?: string }) => api.post<any>('/sources/fetch-test', data),
-    scan: (id: string) => api.post<any>(`/sources/${id}/scan`),
-    labels: {
-      create: (sourceId: string, data: Partial<LabelRule>) =>
-        api.post<LabelRule>(`/sources/${sourceId}/labels`, data),
-      update: (sourceId: string, ruleId: string, data: Partial<LabelRule>) =>
-        api.patch<LabelRule>(`/sources/${sourceId}/labels/${ruleId}`, data),
-      delete: (sourceId: string, ruleId: string) =>
-        api.delete(`/sources/${sourceId}/labels/${ruleId}`),
-    },
-  },
-  sourceItems: {
-    list: (params?: Record<string, string>) =>
-      api.get<Page<any>>(`/source-items${qs(params ?? {})}`),
-    skipped: (p: { offset?: number; limit?: number } = {}) =>
-      api.get<Page<any>>(
-        `/source-items${qs({ eligibility: Object.keys(SKIPPED_REASONS).join(','), has_job: 'false', ...p })}`,
-      ),
-    queue: (id: string, force: boolean = false) =>
-      api.post<{ job_id: string; status: string; stage: string }>(`/source-items/${id}/queue`, { force_transfer: force }),
   },
   libraries: {
     list: () => api.get<Library[]>('/libraries'),

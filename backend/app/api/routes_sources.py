@@ -124,12 +124,78 @@ class LabelRuleUpdate(BaseModel):
     retention_days: int | None = None
 
 
+class FetchResponse(BaseModel):
+    """Fetch config as stored; the secrets are never returned."""
+
+    type: Literal["ftps", "sftp"]
+    auth: Literal["password", "key"]
+    host: str
+    port: int
+    username: str
+    tls_verify: bool
+    path_mappings: list[PathMapping]
+    has_password: bool
+    has_key: bool
+    host_fingerprint: str
+
+
+class LabelRuleResponse(BaseModel):
+    id: str
+    source_id: str
+    label: str
+    priority: int
+    enabled: bool
+    automatic_processing: bool
+    temporary_directory: str
+    completed_directory: str
+    library_instance_id: str | None
+    transfer_override_id: str | None
+    retention_days: int | None
+
+
+class SourceResponse(BaseModel):
+    id: str
+    name: str
+    adapter_type: Literal["rtorrent", "deluge"]
+    enabled: bool
+    connection_config: dict[str, Any]
+    has_credential: bool
+    default_transfer_id: str | None
+    poll_interval: int
+    onboarding_state: str
+    initial_scan_at: str | None
+    last_scan_at: str | None
+    last_scan_error: str | None
+    created_at: str | None
+    fetch: FetchResponse | None
+    label_rules: list[LabelRuleResponse]
+
+
+class ConnectionTestResponse(BaseModel):
+    """Outcome of a connection test; only the fields the adapter reports are sent."""
+
+    ok: bool
+    adapter: str
+    error: str | None = None
+    version: str | None = None
+    host: str | None = None
+    port: int | None = None
+    welcome: str | None = None
+    tls: str | None = None
+    host_fingerprint: str | None = None
+
+
+class ScanResponse(BaseModel):
+    status: str
+    source_id: str
+
+
 # ---------------------------------------------------------------------------
 # Source instances
 # ---------------------------------------------------------------------------
 
 
-@router.get("/sources", operation_id="sources.list")
+@router.get("/sources", operation_id="sources.list", response_model=list[SourceResponse])
 async def list_sources(request: Request, session: SessionDep):
     """List all sources, each with its fetch config and tag rules."""
     repo = SourceRepository(session)
@@ -138,7 +204,9 @@ async def list_sources(request: Request, session: SessionDep):
     return [await _source_full(session, s, mk) for s in sources]
 
 
-@router.post("/sources", status_code=201, operation_id="sources.create")
+@router.post(
+    "/sources", status_code=201, operation_id="sources.create", response_model=SourceResponse
+)
 async def create_source(
     body: SourceCreate,
     request: Request,
@@ -164,7 +232,7 @@ async def create_source(
     return await _source_full(session, await repo.get(obj.id), master_key)
 
 
-@router.get("/sources/{source_id}", operation_id="sources.get")
+@router.get("/sources/{source_id}", operation_id="sources.get", response_model=SourceResponse)
 async def get_source(
     source_id: str,
     request: Request,
@@ -178,7 +246,7 @@ async def get_source(
     return await _source_full(session, obj, request.app.state.master_key)
 
 
-@router.patch("/sources/{source_id}", operation_id="sources.update")
+@router.patch("/sources/{source_id}", operation_id="sources.update", response_model=SourceResponse)
 async def update_source(
     source_id: str,
     body: SourceUpdate,
@@ -256,7 +324,12 @@ async def delete_source(
     await session.commit()
 
 
-@router.post("/sources/test-config", operation_id="sources.testConfig")
+@router.post(
+    "/sources/test-config",
+    operation_id="sources.testConfig",
+    response_model=ConnectionTestResponse,
+    response_model_exclude_unset=True,
+)
 async def test_source_config(
     body: SourceTestRequest,
     request: Request,
@@ -273,7 +346,12 @@ async def test_source_config(
     return result
 
 
-@router.post("/sources/fetch-test", operation_id="sources.fetchTest")
+@router.post(
+    "/sources/fetch-test",
+    operation_id="sources.fetchTest",
+    response_model=ConnectionTestResponse,
+    response_model_exclude_unset=True,
+)
 async def test_fetch_config(
     body: FetchTest,
     request: Request,
@@ -299,7 +377,12 @@ async def test_fetch_config(
     return await adapter.test_connection()
 
 
-@router.post("/sources/{source_id}/test", operation_id="sources.test")
+@router.post(
+    "/sources/{source_id}/test",
+    operation_id="sources.test",
+    response_model=ConnectionTestResponse,
+    response_model_exclude_unset=True,
+)
 async def test_source(
     source_id: str,
     request: Request,
@@ -320,7 +403,7 @@ async def test_source(
     return await adapter.test_connection()
 
 
-@router.post("/sources/{source_id}/scan", operation_id="sources.scan")
+@router.post("/sources/{source_id}/scan", operation_id="sources.scan", response_model=ScanResponse)
 async def scan_source(
     source_id: str,
     request: Request,
@@ -350,7 +433,12 @@ async def scan_source(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/sources/{source_id}/labels", status_code=201, operation_id="sources.labels.create")
+@router.post(
+    "/sources/{source_id}/labels",
+    status_code=201,
+    operation_id="sources.labels.create",
+    response_model=LabelRuleResponse,
+)
 async def create_label(
     source_id: str,
     body: LabelRuleCreate,
@@ -384,7 +472,11 @@ async def create_label(
     return _label_to_dict(obj)
 
 
-@router.patch("/sources/{source_id}/labels/{rule_id}", operation_id="sources.labels.update")
+@router.patch(
+    "/sources/{source_id}/labels/{rule_id}",
+    operation_id="sources.labels.update",
+    response_model=LabelRuleResponse,
+)
 async def update_label(
     source_id: str,
     rule_id: str,

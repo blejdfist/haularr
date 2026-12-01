@@ -86,7 +86,11 @@
     try {
       const [d, s, list] = await Promise.all([
         endpoints.dashboard.get(),
-        endpoints.sourceItems.skipped({ limit: f === 'skipped' ? 100 : 1 }),
+        sdk.sourceItems.list({
+          eligibility: Object.keys(SKIPPED_REASONS).join(','),
+          has_job: false,
+          limit: f === 'skipped' ? 100 : 1,
+        }),
         f === 'skipped' ? null : sdk.jobs.list({ limit: 100, ...(f !== 'all' && { status: STATUS_GROUPS[f].join(',') }) }),
       ]);
       if (f !== filter) return; // filter changed while loading
@@ -144,7 +148,7 @@
 
   async function fetchAnyway(id: string) {
     try {
-      await endpoints.sourceItems.queue(id, true);
+      await sdk.sourceItems.queue({ item_id: id, queueRequest: { force_transfer: true } });
       await load();
     } catch (e: any) {
       error = e.message;

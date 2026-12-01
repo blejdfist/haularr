@@ -29,7 +29,66 @@ class QueueRequest(BaseModel):
     )
 
 
-@router.get("/source-items", operation_id="sourceItems.list")
+class SourceItemResponse(BaseModel):
+    id: str
+    source_id: str
+    source_name: str | None
+    remote_id: str
+    title: str
+    labels: list[str]
+    label: str | None
+    source_status: str
+    remote_path: str
+    size_bytes: int
+    completed_at: str | None
+    first_seen_at: str | None
+    last_seen_at: str | None
+    last_eligibility: str | None
+    eligible_rule_id: str | None
+    ignored_at: str | None
+
+
+class SourceItemListResponse(BaseModel):
+    items: list[SourceItemResponse]
+    total: int
+    offset: int
+    limit: int
+
+
+class MediaMatchResponse(BaseModel):
+    id: str
+    media_type: str
+    catalog_id: int | None
+    title: str
+    episode_ids: list[int]
+    confidence: float
+    ambiguous: bool
+
+
+class EligibilityCheckResponse(BaseModel):
+    id: str
+    result: str
+    reason: str
+    checked_at: str
+
+
+class SourceItemDetailResponse(SourceItemResponse):
+    media_matches: list[MediaMatchResponse]
+    eligibility_checks: list[EligibilityCheckResponse]
+
+
+class IgnoreResponse(BaseModel):
+    status: str
+    item_id: str
+
+
+class QueueResponse(BaseModel):
+    job_id: str
+    status: str
+    stage: str
+
+
+@router.get("/source-items", operation_id="sourceItems.list", response_model=SourceItemListResponse)
 async def list_source_items(
     session: SessionDep,
     request: Request,
@@ -66,7 +125,11 @@ async def list_source_items(
     }
 
 
-@router.get("/source-items/{item_id}", operation_id="sourceItems.get")
+@router.get(
+    "/source-items/{item_id}",
+    operation_id="sourceItems.get",
+    response_model=SourceItemDetailResponse,
+)
 async def get_source_item(item_id: str, session: SessionDep):
     """Get one item with its media matches and eligibility check history."""
     repo = SourceItemRepository(session)
@@ -100,7 +163,11 @@ async def get_source_item(item_id: str, session: SessionDep):
     return result
 
 
-@router.post("/source-items/{item_id}/ignore", operation_id="sourceItems.ignore")
+@router.post(
+    "/source-items/{item_id}/ignore",
+    operation_id="sourceItems.ignore",
+    response_model=IgnoreResponse,
+)
 async def ignore_item(item_id: str, session: SessionDep):
     """Hide an item from the default list and from automatic queueing."""
     from datetime import datetime
@@ -113,7 +180,9 @@ async def ignore_item(item_id: str, session: SessionDep):
     return {"status": "ignored", "item_id": item_id}
 
 
-@router.post("/source-items/{item_id}/queue", operation_id="sourceItems.queue")
+@router.post(
+    "/source-items/{item_id}/queue", operation_id="sourceItems.queue", response_model=QueueResponse
+)
 async def queue_item(
     item_id: str,
     body: QueueRequest,
