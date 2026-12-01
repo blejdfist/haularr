@@ -107,16 +107,11 @@ class LabelRuleRepository:
         return result.scalar_one_or_none()
 
     async def get_by_source_label(self, source_id: str, label: str) -> SourceLabelRule | None:
-        result = await self.session.execute(
-            select(SourceLabelRule).where(
-                and_(
-                    SourceLabelRule.source_id == source_id,
-                    SourceLabelRule.label == label,
-                    SourceLabelRule.enabled == True,
-                )
-            )
-        )
-        return result.scalar_one_or_none()
+        """The enabled rule for a tag, whatever its case."""
+        wanted = label.casefold()
+        # In Python: SQLite only folds the case of ASCII letters
+        rules = await self.list_by_source(source_id)
+        return next((r for r in rules if r.enabled and r.label.casefold() == wanted), None)
 
     async def list_by_source(self, source_id: str) -> Sequence[SourceLabelRule]:
         result = await self.session.execute(

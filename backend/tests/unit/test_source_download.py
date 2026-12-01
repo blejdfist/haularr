@@ -111,6 +111,14 @@ async def test_incomplete_tagged_item_creates_downloading_job(seedbox, settings,
     assert called == []
 
 
+async def test_tags_match_whatever_their_case(seedbox, settings):
+    fake, scan, rule_id = seedbox
+    fake.items = [_dto(label="TV")]
+    await scan()
+    [job] = await _jobs(settings)
+    assert job.rule_id == rule_id
+
+
 async def test_incomplete_item_on_manual_rule_still_gets_job(seedbox, settings):
     from app.database.models import SourceLabelRule
 

@@ -193,7 +193,7 @@ async def test_duplicate_label_rejected(auth_client):
     r = await auth_client.post(
         f"/api/v1/sources/{source_id}/labels",
         json={
-            "label": "tv",
+            "label": "TV",
             "temporary_directory": "/data/temp/tv2",
             "completed_directory": "/data/completed/tv2",
         },

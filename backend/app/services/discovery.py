@@ -13,6 +13,7 @@ For each enabled source:
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -57,6 +58,16 @@ _RECHECK_AFTER = timedelta(hours=6)
 
 def _utcnow() -> datetime:
     return datetime.now(UTC)
+
+
+def find_matching_rule(
+    labels: list[str], rules: Sequence[SourceLabelRule]
+) -> SourceLabelRule | None:
+    """The highest-priority enabled rule matching any of the labels, whatever their case."""
+    wanted = {label.casefold() for label in labels}
+    candidates = [r for r in rules if r.enabled and r.label.casefold() in wanted]
+    # max keeps the first of equal priorities, so the caller's order breaks ties
+    return max(candidates, key=lambda r: r.priority, default=None)
 
 
 class DiscoveryService:
@@ -324,7 +335,7 @@ class DiscoveryService:
                 return
 
             # Find best matching label rule (highest priority, source-scoped)
-            matched_rule = self._find_matching_rule(item_dto.labels, label_rules)
+            matched_rule = find_matching_rule(item_dto.labels, label_rules)
 
             if not matched_rule:
                 # No rule → unrouted
@@ -443,23 +454,3 @@ class DiscoveryService:
         if checked_at.tzinfo is None:  # SQLite drops tzinfo
             checked_at = checked_at.replace(tzinfo=UTC)
         return _utcnow() - checked_at < _RECHECK_AFTER
-
-    def _find_matching_rule(
-        self, labels: list[str], rules: list[SourceLabelRule]
-    ) -> SourceLabelRule | None:
-        """Find the highest-priority enabled rule that matches any of the item's labels."""
-        if not labels or not rules:
-            return None
-
-        label_set = set(labels)
-        candidates = [r for r in rules if r.enabled and r.label in label_set]
-
-        if not candidates:
-            return None
-
-        # Sort by priority descending; stable sort preserves order on ties
-        candidates.sort(key=lambda r: r.priority, reverse=True)
-
-        # If top priority is tied between rules with different labels, it's ambiguous
-        # but since label is unique per source, ties should be rare; just pick first
-        return candidates[0]
