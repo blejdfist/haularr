@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { CheckOutline, CloseOutline, ExclamationCircleOutline } from 'flowbite-svelte-icons';
+  import { CheckOutline, ClockOutline, CloseOutline, ExclamationCircleOutline } from 'flowbite-svelte-icons';
   import { currentIndex, type Step } from './types';
 
   let {
@@ -24,6 +24,7 @@
     done: 'bg-green-600 text-white',
     skipped: 'bg-green-600 text-white',
     active: 'bg-blue-600 text-white ring-4 ring-blue-500/30',
+    queued: 'bg-gray-500 text-white ring-4 ring-gray-500/30',
     waiting: 'bg-amber-600 text-white ring-4 ring-amber-500/30',
     failed: 'bg-red-600 text-white ring-4 ring-red-500/30',
     pending: 'bg-white dark:bg-gray-800 border-2 border-gray-300 text-gray-500 dark:border-gray-500 dark:text-gray-400',
@@ -32,6 +33,7 @@
     done: 'done',
     skipped: 'skipped',
     active: 'in progress',
+    queued: 'waiting for a free slot',
     waiting: 'needs attention',
     failed: 'failed',
     pending: 'not started',
@@ -85,6 +87,8 @@
               <span class="inline-flex {armed ? 'pop' : ''}"><CloseOutline class="h-4 w-4" strokeWidth="3" aria-hidden="true" /></span>
             {:else if s.state === 'waiting'}
               <span class="inline-flex {armed ? 'pop' : ''}"><ExclamationCircleOutline class="h-4 w-4" strokeWidth="2.5" aria-hidden="true" /></span>
+            {:else if s.state === 'queued'}
+              <ClockOutline class="h-4 w-4" strokeWidth="2.5" aria-hidden="true" />
             {:else if s.state === 'active'}
               {i + 1}
             {/if}

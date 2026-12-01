@@ -15,7 +15,7 @@ export const PHASES = [
 const STATE: Record<string, StepState> = {
   running: 'active',
   queued: 'active',
-  waiting: 'active', // claimed, no free task slot yet; shows like queued, not as stuck
+  waiting: 'queued', // claimed, no free task slot yet: nothing runs, but nothing is stuck
   blocked: 'waiting', // except while downloading on the seedbox, see jobSteps
   paused: 'waiting',
   needs_attention: 'failed',

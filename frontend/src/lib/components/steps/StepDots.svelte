@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Tween, prefersReducedMotion } from 'svelte/motion';
   import { cubicInOut } from 'svelte/easing';
+  import { ClockOutline } from 'flowbite-svelte-icons';
   import { currentIndex, type Step } from './types';
 
   let { steps }: { steps: Step[] } = $props();
@@ -12,6 +13,7 @@
     done: 'var(--color-green-600)',
     skipped: 'var(--color-green-600)',
     active: 'var(--color-blue-600)',
+    queued: 'var(--color-gray-500)',
     waiting: 'var(--color-amber-600)',
     failed: 'var(--color-red-600)',
     pending: 'var(--color-gray-500)',
@@ -128,7 +130,7 @@
       <span
         class="step {i === cur ? 'cur' : ''}"
         style="width: {f(nodes[i].w)}px; height: {f(nodes[i].h)}px"
-        title={i !== cur ? `${s.label}: ${s.state}` : undefined}
+        title={s.state === 'queued' ? `${s.label}: waiting for a free slot` : i !== cur ? `${s.label}: ${s.state}` : undefined}
       >
         <span class="flow {fl.kind}" style="transform: translateX({fl.x})"></span>
         {#if i === cur && s.state === 'active'}
@@ -136,7 +138,10 @@
                indeterminate signal when there is none (verify, import, ...). -->
           <span class="sheen"></span>
         {/if}
-        <span class="label">{s.label}</span>
+        <span class="label inline-flex items-center gap-1">
+          {#if s.state === 'queued'}<ClockOutline class="h-3.5 w-3.5" strokeWidth="2.5" aria-hidden="true" />{/if}
+          {s.label}
+        </span>
       </span>
     {/each}
   </span>

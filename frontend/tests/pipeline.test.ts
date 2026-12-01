@@ -11,7 +11,7 @@ describe('jobSteps', () => {
   });
   it('waiting for a slot', () => {
     const job = { status: 'waiting', stage: 'verify' };
-    expect(jobSteps(job)[3].state).toBe('active');
+    expect(jobSteps(job)[3].state).toBe('queued');
     expect(reasonFor(job)).toBeUndefined(); // a reason would show the job as stuck
   });
 

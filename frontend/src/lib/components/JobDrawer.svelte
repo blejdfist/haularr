@@ -168,7 +168,7 @@
           ? 'pending'
           : s.state === 'waiting'
             ? 'warning'
-            : s.state === 'active'
+            : s.state === 'active' || s.state === 'queued'
               ? 'queued'
               : 'pending'}
       {@const bar = r?.status !== 'running' ? null : st === 'transfer' ? fetched : bytes(r.progress)}
@@ -179,7 +179,9 @@
           <span class="flex-1 capitalize {r ? 'text-gray-800 dark:text-gray-100' : 'text-gray-500 dark:text-gray-400'}"
             >{st.replaceAll('_', ' ')}</span
           >
-          {#if r}
+          {#if st === job.stage && s.state === 'queued'}
+            <span class="text-xs whitespace-nowrap text-gray-500 dark:text-gray-400">Waiting for a free slot</span>
+          {:else if r}
             <span class="whitespace-nowrap text-xs text-gray-500 tabular-nums dark:text-gray-400"
               >{#if took(r)}{`${r.ended_at ? '' : 'for '}${took(r)}`}{/if}{#if r.attempt > 1}{` · try ${r.attempt}`}{/if}</span
             >

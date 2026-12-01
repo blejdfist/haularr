@@ -1,4 +1,4 @@
-export type StepState = 'done' | 'skipped' | 'active' | 'waiting' | 'failed' | 'pending';
+export type StepState = 'done' | 'skipped' | 'active' | 'queued' | 'waiting' | 'failed' | 'pending';
 
 export interface Step {
   key: string;
