@@ -15,6 +15,7 @@ from app.adapters.transfers import create_transfer_adapter
 from app.database.models import TransferInstance
 from app.database.repositories import LabelRuleRepository, SourceRepository
 from app.database.session import SessionDep
+from app.domain.models import JobStatus
 from app.services.source_fetch import (
     effective_fingerprint,
     fetch_to_dict,
@@ -216,15 +217,31 @@ async def delete_source(
     source_id: str,
     session: SessionDep,
 ):
-    """Delete a source with its items, their jobs, tag rules and its own transfer."""
+    """Delete a source with its items, their jobs, tag rules and its own transfer.
+
+    409 while any of its jobs is unfinished.
+    """
     repo = SourceRepository(session)
     obj = await repo.get(source_id)
     transfer_id = obj.default_transfer_id if obj else None
     # Items (and their jobs) reference label rules, so they must go first
-    from sqlalchemy import select
+    from sqlalchemy import func, select
 
-    from app.database.models import SourceItem
+    from app.database.models import Job, SourceItem
 
+    unfinished = await session.scalar(
+        select(func.count(Job.id))
+        .join(SourceItem)
+        .where(
+            SourceItem.source_id == source_id,
+            Job.status.not_in([JobStatus.COMPLETED, JobStatus.SKIPPED, JobStatus.CANCELLED]),
+        )
+    )
+    if unfinished:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Source has {unfinished} unfinished job(s). Finish or cancel them first.",
+        )
     for item in (
         await session.scalars(select(SourceItem).where(SourceItem.source_id == source_id))
     ).all():

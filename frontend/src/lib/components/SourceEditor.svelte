@@ -587,7 +587,10 @@
 </Modal>
 
 <Modal bind:open={confirmOpen} title="Delete source" size="xs">
-  <p>Delete <strong>{current?.name}</strong>? Its tag mappings and fetch config are removed too.</p>
+  <p>
+    Delete <strong>{current?.name}</strong>? Its tag mappings, fetch config and job history are removed
+    too.
+  </p>
   <div class="mt-4 flex justify-end gap-2">
     <Button color="alternative" onclick={() => (confirmOpen = false)}>Cancel</Button>
     <Button color="red" onclick={remove}>Delete</Button>

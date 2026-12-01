@@ -208,6 +208,14 @@ async def test_delete_source_with_items_and_jobs(auth_client, settings):
 
     await _seed(auth_client, settings, [("a", "missing", True, False)])
     sid = (await auth_client.get("/api/v1/sources")).json()[0]["id"]
+    r = await auth_client.delete(f"/api/v1/sources/{sid}")
+    assert (r.status_code, r.json()["detail"]) == (
+        409,
+        "Source has 1 unfinished job(s). Finish or cancel them first.",
+    )
+    async with get_session_factory(settings)() as s:
+        (await s.execute(select(Job))).scalar_one().status = "completed"
+        await s.commit()
     assert (await auth_client.delete(f"/api/v1/sources/{sid}")).status_code == 204
     async with get_session_factory(settings)() as s:
         for m in (Job, SourceItem, SourceLabelRule):
