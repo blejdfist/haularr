@@ -11,6 +11,9 @@
   import StepDots from '$lib/components/steps/StepDots.svelte';
   import JobDrawer from '$lib/components/JobDrawer.svelte';
 
+  const sourceTag = (name: string | null, label: string | null) =>
+    [name, label].filter(Boolean).join(' · ') || '—';
+
   const FILTERS = ['all', 'active', 'failed', 'done', 'skipped'] as const;
   type Filter = (typeof FILTERS)[number];
   const EMPTY: Record<Filter, string> = {
@@ -224,7 +227,7 @@
       <thead class="hidden sm:table-header-group">
         <tr class={HEAD_ROW}>
           <th scope="col" class="{TH} pl-11">Title</th>
-          <th scope="col" class={TH}>Source / label</th>
+          <th scope="col" class={TH}>Source</th>
           <th scope="col" class={TH}>Reason</th>
           <th scope="col" class="{TH} pr-3"><span class="sr-only">Action</span></th>
         </tr>
@@ -238,7 +241,7 @@
                 <div class="min-w-0 flex-1 truncate" title={i.title ?? ''}>{i.title ?? '—'}</div>
               </div>
             </td>
-            <td class="hidden px-4 py-3.5 whitespace-nowrap text-gray-500 dark:text-gray-400 sm:table-cell">{i.source_name ?? i.source_id} · {(i.labels ?? []).join(', ') || '—'}</td>
+            <td class="hidden px-4 py-3.5 whitespace-nowrap text-gray-500 dark:text-gray-400 sm:table-cell">{sourceTag(i.source_name, i.label)}</td>
             <td class="hidden px-4 py-3.5 whitespace-nowrap text-gray-500 dark:text-gray-400 sm:table-cell">{SKIPPED_REASONS[i.last_eligibility] ?? i.last_eligibility}</td>
             <td class="py-3.5 pr-3 pl-4 text-right"><Button size="xs" color="alternative" class="h-7 py-0 whitespace-nowrap" onclick={() => fetchAnyway(i.id)}>Fetch anyway</Button></td>
           </tr>
@@ -254,6 +257,7 @@
         <tr class={HEAD_ROW}>
           <!-- pl-11: the label lines up with the titles, past the status icon -->
           <th scope="col" class="{TH} pl-11">Title</th>
+          <th scope="col" class="{TH} hidden md:table-cell">Source</th>
           <th scope="col" class={TH}>Status</th>
           <th scope="col" class="{TH} pr-3 text-right">When</th>
         </tr>
@@ -290,6 +294,7 @@
                 </div>
               </div>
             </td>
+            <td class="hidden px-4 py-3.5 whitespace-nowrap text-gray-500 dark:text-gray-400 md:table-cell">{sourceTag(j.source_name, j.label)}</td>
             <td class="hidden px-4 py-3.5 sm:table-cell">{@render steps(j)}</td>
             <td class="hidden py-3.5 pr-3 pl-4 text-right whitespace-nowrap text-gray-500 dark:text-gray-400 tabular-nums sm:table-cell">{ago(j.created_at)}</td>
           </tr>
@@ -303,6 +308,7 @@
                     <div class="h-3.5 w-2/3 animate-pulse rounded bg-gray-200 dark:bg-gray-800"></div>
                   </div>
                 </td>
+                <td class="hidden px-4 py-3.5 md:table-cell"><div class="h-3 w-16 animate-pulse rounded bg-gray-200 dark:bg-gray-800"></div></td>
                 <td class="hidden px-4 py-3.5 sm:table-cell"><div class="h-2.5 w-62 animate-pulse rounded-full bg-gray-200 dark:bg-gray-800"></div></td>
                 <td class="hidden py-3.5 pr-3 pl-4 sm:table-cell"><div class="ml-auto h-3 w-12 animate-pulse rounded bg-gray-200 dark:bg-gray-800"></div></td>
               </tr>

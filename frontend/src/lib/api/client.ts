@@ -182,6 +182,8 @@ export interface Job {
   stage: string;
   title: string | null;
   library_name: string | null;
+  source_name: string | null;
+  label: string | null;
   config_snapshot: Record<string, any>;
   created_at: string | null;
   ended_at: string | null;

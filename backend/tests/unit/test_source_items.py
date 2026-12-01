@@ -183,6 +183,19 @@ async def test_skipped_filter_lists_tagged_items_without_a_job(auth_client, sett
 
 
 @pytest.mark.asyncio
+async def test_items_show_the_tag_as_configured(auth_client, settings):
+    from app.database.models import SourceItem
+    from app.database.session import get_session_factory
+
+    ids = await _seed(auth_client, settings, [("a", "missing", False, False)])
+    async with get_session_factory(settings)() as s:
+        (await s.get_one(SourceItem, ids["a"])).labels_json = ["X"]
+        await s.commit()
+    r = await auth_client.get("/api/v1/source-items")
+    assert r.json()["items"][0]["label"] == "x"
+
+
+@pytest.mark.asyncio
 async def test_queue_snapshot_has_title_and_list_has_source_name(auth_client, settings):
     ids = await _seed(auth_client, settings, [("a", "missing", False, False)])
     r = await auth_client.get("/api/v1/source-items")

@@ -243,7 +243,7 @@
         </h3>
         <!-- Route: where the release comes from and which library it goes to. -->
         <div class="mt-2 flex flex-wrap items-center gap-1.5 text-sm">
-          {#each [['Source', job.config_snapshot?.source_name], ['Label', job.config_snapshot?.label], ['Library', job.library_name]] as [what, value], i}
+          {#each [['Source', job.source_name], ['Label', job.label], ['Library', job.library_name]] as [what, value], i}
             <!-- Arrow and the chip it points to wrap together, so no line ends on an arrow. -->
             <span class="inline-flex items-center gap-1.5">
               {#if i}

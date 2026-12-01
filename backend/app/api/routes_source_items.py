@@ -2,20 +2,23 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database.models import SourceInstance
+from app.database.models import SourceInstance, SourceLabelRule
 from app.database.repositories import (
     JobRepository,
     LabelRuleRepository,
     SourceItemRepository,
 )
 from app.database.session import SessionDep
+from app.services.discovery import find_matching_rule
 
 router = APIRouter(tags=["source-items"])
 
@@ -54,8 +57,9 @@ async def list_source_items(
         limit=limit,
     )
     names = dict((await session.execute(select(SourceInstance.id, SourceInstance.name))).all())
+    rules = await _rules_by_source(session)
     return {
-        "items": [_item_to_dict(i, names) for i in items],
+        "items": [_item_to_dict(i, names, rules.get(i.source_id, [])) for i in items],
         "total": total,
         "offset": offset,
         "limit": limit,
@@ -70,7 +74,8 @@ async def get_source_item(item_id: str, session: SessionDep):
     if not obj:
         raise HTTPException(status_code=404, detail="Source item not found")
     src = await session.get(SourceInstance, obj.source_id)
-    result = _item_to_dict(obj, {obj.source_id: src.name} if src else {})
+    rules = await LabelRuleRepository(session).list_by_source(obj.source_id)
+    result = _item_to_dict(obj, {obj.source_id: src.name} if src else {}, rules)
     result["media_matches"] = [
         {
             "id": m.id,
@@ -137,12 +142,8 @@ async def queue_item(
     if not item.labels_json:
         raise HTTPException(status_code=400, detail="No labels on this source item")
 
-    label_repo = LabelRuleRepository(session)
-    rule = None
-    for label in item.labels_json:
-        rule = await label_repo.get_by_source_label(item.source_id, label)
-        if rule:
-            break
+    rules = await LabelRuleRepository(session).list_by_source(item.source_id)
+    rule = find_matching_rule(item.labels_json, rules)
 
     if not rule:
         raise HTTPException(
@@ -165,7 +166,15 @@ async def queue_item(
     return {"job_id": job.id, "status": job.status, "stage": job.stage}
 
 
-def _item_to_dict(obj: Any, names: dict[str, str]) -> dict:
+async def _rules_by_source(session: AsyncSession) -> dict[str, list[SourceLabelRule]]:
+    rules: dict[str, list[SourceLabelRule]] = {}
+    for rule in await session.scalars(select(SourceLabelRule).order_by(SourceLabelRule.label)):
+        rules.setdefault(rule.source_id, []).append(rule)
+    return rules
+
+
+def _item_to_dict(obj: Any, names: dict[str, str], rules: Sequence[SourceLabelRule]) -> dict:
+    rule = find_matching_rule(obj.labels_json, rules)
     return {
         "id": obj.id,
         "source_id": obj.source_id,
@@ -173,6 +182,7 @@ def _item_to_dict(obj: Any, names: dict[str, str]) -> dict:
         "remote_id": obj.remote_id,
         "title": obj.title,
         "labels": obj.labels_json,
+        "label": rule.label if rule else None,  # as set up in the tag rule
         "source_status": obj.source_status,
         "remote_path": obj.remote_path,
         "size_bytes": obj.size_bytes,

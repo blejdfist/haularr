@@ -42,7 +42,9 @@ async def _seed(settings, specs, library_id="lib-1"):
             )
             session.add(item)
             await session.flush()
-            snap = {"library_instance_id": library_id} if library_id else {}
+            snap = {"source_id": source.id, "source_name": "Old name"}
+            if library_id:
+                snap["library_instance_id"] = library_id
             session.add(
                 Job(
                     source_item_id=item.id,
@@ -94,3 +96,12 @@ async def test_get_job_includes_library_name(auth_client, settings):
     await _seed(settings, [("completed", 1)])
     job_id = (await auth_client.get("/api/v1/jobs")).json()["items"][0]["id"]
     assert (await auth_client.get(f"/api/v1/jobs/{job_id}")).json()["library_name"] == "My Sonarr"
+
+
+@pytest.mark.asyncio
+async def test_jobs_show_the_current_source_name_and_tag(auth_client, settings):
+    await _seed(settings, [("completed", 1)])
+    item = (await auth_client.get("/api/v1/jobs")).json()["items"][0]
+    detail = (await auth_client.get(f"/api/v1/jobs/{item['id']}")).json()
+    for job in (item, detail):
+        assert (job["source_name"], job["label"]) == ("S", "tv")

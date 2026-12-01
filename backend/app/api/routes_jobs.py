@@ -7,8 +7,15 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database.models import Job, LibraryInstance, SourceItem
+from app.database.models import (
+    Job,
+    LibraryInstance,
+    SourceInstance,
+    SourceItem,
+    SourceLabelRule,
+)
 from app.database.repositories import JobRepository
 from app.database.session import SessionDep
 from app.domain.models import JobStage, JobStatus, Reason
@@ -32,7 +39,7 @@ async def list_jobs(
     offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=500),
 ):
-    """List jobs with filters and paging. Items carry `title` and `library_name`."""
+    """List jobs with filters and paging."""
     repo = JobRepository(session)
     jobs, total = await repo.list_filtered(
         status=[x for x in status.split(",") if x] if status else None,
@@ -52,11 +59,15 @@ async def list_jobs(
         ).all()
     )
     libs = dict((await session.execute(select(LibraryInstance.id, LibraryInstance.name))).all())
+    sources = await _source_names(session)
+    tags = dict((await session.execute(select(SourceLabelRule.id, SourceLabelRule.label))).all())
     return {
         "items": [
             {
                 **_job_to_dict(j),
                 "title": titles.get(j.source_item_id),
+                "source_name": _source_name(j, sources),
+                "label": tags.get(j.rule_id),
                 "library_name": libs.get(j.config_snapshot_json.get("library_instance_id")),
             }
             for j in jobs
@@ -78,6 +89,9 @@ async def get_job(job_id: str, session: SessionDep):
     library_id = (obj.config_snapshot_json or {}).get("library_instance_id")
     library = await session.get(LibraryInstance, library_id) if library_id else None
     result["library_name"] = library.name if library else None
+    result["source_name"] = _source_name(obj, await _source_names(session))
+    rule = await session.get(SourceLabelRule, obj.rule_id)
+    result["label"] = rule.label if rule else None
     result["stage_runs"] = [
         {
             "id": r.id,
@@ -285,6 +299,16 @@ async def retry_import(job_id: str, session: SessionDep):
     )
     await session.commit()
     return {"status": job.status, "job_id": job_id, "stage": job.stage}
+
+
+async def _source_names(session: AsyncSession) -> dict[str, str]:
+    return dict((await session.execute(select(SourceInstance.id, SourceInstance.name))).all())
+
+
+def _source_name(job: Any, names: dict[str, str]) -> str | None:
+    """The source's name today; the one saved with the job once the source is gone."""
+    snapshot = job.config_snapshot_json or {}
+    return names.get(snapshot.get("source_id")) or snapshot.get("source_name")
 
 
 def _job_to_dict(obj: Any) -> dict:
