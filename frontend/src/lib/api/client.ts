@@ -40,16 +40,6 @@ export function setAuthToken(token: string | null) {
   }
 }
 
-function getHeaders(): Record<string, string> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-  };
-  if (authToken) {
-    headers['Authorization'] = `Bearer ${authToken}`;
-  }
-  return headers;
-}
-
 /** FastAPI error body to a readable message. */
 export function errorMessage(body: unknown, status: number): string {
   const d = (body as { detail?: unknown } | null)?.detail;
@@ -78,51 +68,6 @@ client.interceptors.error.use((body, response, request) => {
 });
 
 export const sdk = new Sdk();
-
-async function apiFetch<T>(
-  path: string,
-  options: RequestInit = {},
-): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers: { ...getHeaders(), ...options.headers },
-  });
-  if (!response.ok) {
-    if (response.status === 401 && !path.startsWith('/auth/')) {
-      setAuthToken(null);
-      goto('/login/');
-    }
-    const error = await response.json().catch(() => ({ detail: response.statusText }));
-    const d = error.detail;
-    const msg = Array.isArray(d)
-      ? d.map((x: any) => x?.msg ?? JSON.stringify(x)).join('; ')
-      : typeof d === 'string'
-        ? d
-        : d
-          ? JSON.stringify(d)
-          : '';
-    throw new Error(msg || `HTTP ${response.status}`);
-  }
-  if (response.status === 204) {
-    return {} as T;
-  }
-  return response.json();
-}
-
-export const api = {
-  get: <T>(path: string) => apiFetch<T>(path, { method: 'GET' }),
-  post: <T>(path: string, body?: unknown) =>
-    apiFetch<T>(path, {
-      method: 'POST',
-      body: body ? JSON.stringify(body) : undefined,
-    }),
-  patch: <T>(path: string, body?: unknown) =>
-    apiFetch<T>(path, {
-      method: 'PATCH',
-      body: body ? JSON.stringify(body) : undefined,
-    }),
-  delete: <T>(path: string) => apiFetch<T>(path, { method: 'DELETE' }),
-};
 
 /** Why a tagged item got no job; the Skipped tab lists these. */
 export const SKIPPED_REASONS: Record<string, string> = {
