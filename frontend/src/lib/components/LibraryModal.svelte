@@ -1,13 +1,15 @@
 <script lang="ts">
   import { Modal, Button, Input, Label, Select, Alert, Spinner } from 'flowbite-svelte';
-  import { sdk, type Library } from '$lib/api/client';
+  import { sdk } from '$lib/api/client';
+
+  import type { LibraryResponse } from '$lib/api/gen';
 
   let {
     open = $bindable(false),
     library,
     onsaved,
     ondeleted,
-  }: { open: boolean; library: Library | null; onsaved: () => void; ondeleted: () => void } = $props();
+  }: { open: boolean; library: LibraryResponse | null; onsaved: () => void; ondeleted: () => void } = $props();
 
   const TYPES = [
     { value: 'sonarr', name: 'Sonarr' },

@@ -12,8 +12,8 @@
     Alert,
     Spinner,
   } from 'flowbite-svelte';
-  import { sdk, type Source, type Library, type LabelRule } from '$lib/api/client';
-  import type { FetchConfig, SourceCreate } from '$lib/api/gen';
+  import { sdk } from '$lib/api/client';
+  import type { FetchConfig, SourceCreate, SourceResponse, LabelRuleResponse, LibraryResponse } from '$lib/api/gen';
   import TagRulesTable from './TagRulesTable.svelte';
 
   let {
@@ -22,7 +22,7 @@
     libraries,
     onsaved,
     ondeleted,
-  }: { open: boolean; source: Source | null; libraries: Library[]; onsaved: () => void; ondeleted: () => void } =
+  }: { open: boolean; source: SourceResponse | null; libraries: LibraryResponse[]; onsaved: () => void; ondeleted: () => void } =
     $props();
 
   const SOURCE_TYPES = [
@@ -35,7 +35,7 @@
   ];
   const DEFAULT_PORTS = { ftps: 21, sftp: 22 };
 
-  let current = $state<Source | null>(null);
+  let current = $state<SourceResponse | null>(null);
   let type = $state('rtorrent');
   let name = $state('');
   let host = $state('');
@@ -77,8 +77,8 @@
   let seenLabels = $state<string[]>([]);
   let tab = $state<'conn' | 'tags' | 'fetch'>('conn');
   // Tag edits are a draft; Save diffs them against savedTags and writes the changes.
-  let tags = $state<LabelRule[]>([]);
-  let savedTags = $state<LabelRule[]>([]);
+  let tags = $state<LabelRuleResponse[]>([]);
+  let savedTags = $state<LabelRuleResponse[]>([]);
   let testing = $state(false);
   let fetchTesting = $state(false);
 
@@ -109,7 +109,7 @@
     });
   });
 
-  function load(s: Source | null) {
+  function load(s: SourceResponse | null) {
     current = s;
     type = s?.adapter_type ?? 'rtorrent';
     const c: Record<string, any> = s?.connection_config ?? {};
@@ -153,7 +153,7 @@
     }
   }
 
-  const tagFields = (t: LabelRule) => ({
+  const tagFields = (t: LabelRuleResponse) => ({
     label: t.label,
     library_instance_id: t.library_instance_id,
     temporary_directory: t.temporary_directory,

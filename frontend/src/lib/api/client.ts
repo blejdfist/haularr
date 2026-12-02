@@ -4,15 +4,7 @@ const API_BASE = '/api/v1';
 
 import { goto } from '$app/navigation';
 import { client } from './gen/client.gen';
-import {
-  Sdk,
-  type JobResponse,
-  type SourceResponse,
-  type LabelRuleResponse,
-  type LibraryResponse,
-  type LogEntryResponse,
-  type HealthResponse,
-} from './gen';
+import { Sdk, type HealthResponse } from './gen';
 
 const TOKEN_KEY = 'haularr_token';
 
@@ -76,15 +68,6 @@ export const SKIPPED_REASONS: Record<string, string> = {
   needs_review: 'Library needs review',
   waiting_library: 'Library unreachable',
 };
-
-export type Source = SourceResponse;
-export type LabelRule = LabelRuleResponse;
-
-export type Library = LibraryResponse;
-
-export type Job = JobResponse;
-
-export type LogEntry = LogEntryResponse;
 
 /** Not the generated call: a degraded backend answers 503 with the same body, which the UI shows. */
 export async function health(): Promise<HealthResponse> {

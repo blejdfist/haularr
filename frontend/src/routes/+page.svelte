@@ -3,8 +3,8 @@
   import { goto } from '$app/navigation';
   import { Button, Alert } from 'flowbite-svelte';
   import { SearchOutline } from 'flowbite-svelte-icons';
-  import { sdk, SKIPPED_REASONS, type Job } from '$lib/api/client';
-  import type { DashboardResponse } from '$lib/api/gen';
+  import { sdk, SKIPPED_REASONS } from '$lib/api/client';
+  import type { DashboardResponse, JobResponse } from '$lib/api/gen';
   import { STATUS_GROUPS, jobIcon, ago, groupCount as sum } from '$lib/status';
   import { subscribe, coalesce } from '$lib/live';
   import type { JobChangeResponse } from '$lib/api/gen';
@@ -31,7 +31,7 @@
     return FILTERS.includes(f) ? f : 'all';
   });
 
-  let jobs = $state<Job[]>([]);
+  let jobs = $state<JobResponse[]>([]);
   let skipped = $state<any[]>([]);
   let skippedTotal = $state<number>();
   let dash = $state<DashboardResponse | null>(null);
@@ -158,7 +158,7 @@
   }
 </script>
 
-{#snippet steps(j: Job)}
+{#snippet steps(j: JobResponse)}
   <!-- Live progress until the stream sends some; transfer bytes come with the job itself, so a reload doesn't show 0%. -->
   {@const live = progress[j.id]?.stage === j.stage ? progress[j.id].pct : undefined}
   {@const listed = j.stage === 'transfer' && j.download_bytes_total ? Math.round((j.download_bytes_done * 100) / j.download_bytes_total) : undefined}

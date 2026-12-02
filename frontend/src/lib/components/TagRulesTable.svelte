@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Button, Input, Label, Select, Toggle, Badge } from 'flowbite-svelte';
   import { PenOutline, TrashBinOutline } from 'flowbite-svelte-icons';
-  import type { LabelRule, Library } from '$lib/api/client';
+  import type { LabelRuleResponse, LibraryResponse } from '$lib/api/gen';
   import FileBrowserInput from './FileBrowserInput.svelte';
 
   // Pure editor: changes stay in `rules` until the parent saves them.
@@ -9,7 +9,7 @@
     rules = $bindable([]),
     libraries,
     seenLabels,
-  }: { rules: LabelRule[]; libraries: Library[]; seenLabels: string[] } = $props();
+  }: { rules: LabelRuleResponse[]; libraries: LibraryResponse[]; seenLabels: string[] } = $props();
 
   type Row = { id: string | null; label: string; library: string; tmp: string; done: string; enabled: boolean };
   // Rule id being edited, 'new' for a new tag, null = none (id, not index: rows can be deleted while editing)
@@ -52,7 +52,7 @@
     };
     rules = draft.id
       ? rules.map((r) => (r.id === draft.id ? { ...r, ...fields } : r))
-      : [...rules, { ...fields, id: String(++nextDraftId) } as LabelRule];
+      : [...rules, { ...fields, id: String(++nextDraftId) } as LabelRuleResponse];
     editing = null;
   }
 

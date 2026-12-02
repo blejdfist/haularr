@@ -2,9 +2,9 @@
   import { onMount } from 'svelte';
   import { Alert, Spinner } from 'flowbite-svelte';
   import { RefreshOutline, SearchOutline } from 'flowbite-svelte-icons';
-  import { sdk, type LogEntry } from '$lib/api/client';
+  import { sdk } from '$lib/api/client';
   import { subscribe } from '$lib/live';
-  import type { LogEventResponse } from '$lib/api/gen';
+  import type { LogEventResponse, LogEntryResponse } from '$lib/api/gen';
 
   // Minimum level: each tab shows that level and everything above it.
   const LEVELS = [
@@ -23,7 +23,7 @@
 
   let level = $state<string>('all');
   let search = $state('');
-  let entries = $state<LogEntry[]>([]);
+  let entries = $state<LogEntryResponse[]>([]);
   let total = $state(0);
   let capacity = $state(0);
   let names = $state<Record<string, string>>({});

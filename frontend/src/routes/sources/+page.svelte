@@ -1,18 +1,20 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { Button, Spinner } from 'flowbite-svelte';
-  import { sdk, type Source, type Library } from '$lib/api/client';
+  import { sdk } from '$lib/api/client';
+
+  import type { SourceResponse, LibraryResponse } from '$lib/api/gen';
   import { sourceHealth, ago } from '$lib/status';
   import SourceEditor from '$lib/components/SourceEditor.svelte';
   import EntityCard from '$lib/components/EntityCard.svelte';
   import EntityPage from '$lib/components/EntityPage.svelte';
 
-  let sources = $state<Source[]>([]);
-  let libraries = $state<Library[]>([]);
+  let sources = $state<SourceResponse[]>([]);
+  let libraries = $state<LibraryResponse[]>([]);
   let loaded = $state(false);
   let error = $state('');
   let open = $state(false);
-  let editing = $state<Source | null>(null);
+  let editing = $state<SourceResponse | null>(null);
   let scanning = $state(false);
 
   async function load() {
@@ -26,7 +28,7 @@
   }
   onMount(load);
 
-  function edit(s: Source | null) {
+  function edit(s: SourceResponse | null) {
     editing = s;
     open = true;
   }

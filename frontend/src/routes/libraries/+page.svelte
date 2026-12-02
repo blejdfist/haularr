@@ -1,17 +1,19 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { Button } from 'flowbite-svelte';
-  import { sdk, type Library } from '$lib/api/client';
+  import { sdk } from '$lib/api/client';
+
+  import type { LibraryResponse } from '$lib/api/gen';
   import LibraryModal from '$lib/components/LibraryModal.svelte';
   import EntityCard from '$lib/components/EntityCard.svelte';
   import EntityPage from '$lib/components/EntityPage.svelte';
   import type { Dot } from '$lib/status';
 
-  let libraries = $state<Library[]>([]);
+  let libraries = $state<LibraryResponse[]>([]);
   let loaded = $state(false);
   let error = $state('');
   let modalOpen = $state(false);
-  let editing = $state<Library | null>(null);
+  let editing = $state<LibraryResponse | null>(null);
   let health = $state<Record<string, { dot: Dot; text: string }>>({});
 
   async function load() {
@@ -33,7 +35,7 @@
   }
   onMount(load);
 
-  function edit(l: Library | null) {
+  function edit(l: LibraryResponse | null) {
     editing = l;
     modalOpen = true;
   }
