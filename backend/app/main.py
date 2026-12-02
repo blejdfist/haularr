@@ -58,12 +58,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 
     install_log_handler()
 
-    if settings.demo:
-        # Throwaway database: a fresh OS temp folder per run, deleted on shutdown.
-        import tempfile
-
-        settings.config_dir = Path(tempfile.mkdtemp(prefix="haularr-demo-"))
-
     # Ensure config dir exists
     settings.config_dir.mkdir(parents=True, exist_ok=True)
 
@@ -108,33 +102,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 
     from app.jobs.recovery import Recovery
     from app.jobs.scheduler import JobScheduler
-
-    if settings.demo:
-        # Fake data only: nothing may run against the made-up hosts. The scheduler and
-        # supervisor exist (routes use them) but never start.
-        from app.demo import run_ticker, seed
-
-        await seed(settings, app.state.master_key)
-        from app.jobs.supervisor import DiscoverySupervisor
-
-        app.state.scheduler = JobScheduler(settings)
-        app.state.supervisor = DiscoverySupervisor(settings, app.state.master_key)
-        demo_task = asyncio.create_task(run_ticker(settings))
-        logger.warning("DEMO MODE: showing fake data; background services are off")
-        yield
-        demo_task.cancel()
-        try:
-            await demo_task
-        except asyncio.CancelledError:
-            pass
-        await runner.shutdown(timeout=1)
-        await close_engine()
-        remove_log_handler()
-        remove_file_handler()
-        import shutil
-
-        shutil.rmtree(settings.config_dir, ignore_errors=True)
-        return
 
     # Recover expired leases first
     recovery = Recovery(settings)
