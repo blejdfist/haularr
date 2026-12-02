@@ -50,6 +50,9 @@
       </div>
       <Button type="submit" disabled={busy}>{setup ? 'Create account' : 'Sign in'}</Button>
     </form>
+    {#if import.meta.env.VITE_DEMO === 'true'}
+      <p class="mt-4 text-sm text-gray-500">Demo: sign in as demo / demo</p>
+    {/if}
   </Card>
   {/if}
 </div>

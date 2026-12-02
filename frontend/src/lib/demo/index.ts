@@ -1,8 +1,10 @@
 import { client } from '$lib/api/gen/client.gen';
 import { demoFetch } from './router';
+import { registerRoutes } from './routes';
 
 /** Answer every /api request in the tab; nothing reaches the network. */
 export function install(): void {
+  registerRoutes();
   const realFetch = globalThis.fetch.bind(globalThis);
   globalThis.fetch = (input, init) => {
     const base = typeof location === 'undefined' ? 'http://localhost' : location.href;
