@@ -21,6 +21,7 @@ export const store = {
     listeners.add(fn);
     return () => listeners.delete(fn);
   },
+  listenerCount: () => listeners.size,
   reset(now: number): void {
     state = seed(now);
   },

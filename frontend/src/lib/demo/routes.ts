@@ -12,6 +12,7 @@ import type {
   SourceUpdate,
 } from '$lib/api/gen';
 import { DemoError, type Action } from './reducer';
+import { changedJobs, filterLogs, logNames, newLogs, sse } from './events';
 import { error, json, route, type Handler } from './router';
 import { store } from './store';
 import type { DemoJob, DemoState } from './state';
@@ -123,31 +124,11 @@ export function listItems(state: DemoState, q: Query): SourceItemListResponse {
 
 export const itemDetail = (state: DemoState, id: string) => state.items.find((i) => i.id === id);
 
-const LEVELS = ['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'];
-const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
-
 export function listLogs(state: DemoState, q: Query): LogsResponse {
-  const min = LEVELS.indexOf((q.get('level') ?? '').toUpperCase());
-  const search = q.get('search')?.toLowerCase();
-  const entries = state.logs
-    .filter(
-      (e) =>
-        LEVELS.indexOf(e.level) >= min &&
-        (!search || e.message.toLowerCase().includes(search) || e.logger.toLowerCase().includes(search)),
-    )
+  const entries = filterLogs(state.logs, q.get('level'), q.get('search'))
     .sort((a, b) => b.seq - a.seq)
     .slice(0, Number(q.get('limit') ?? 200));
-  const named = new Map<string, string>([
-    ...state.sources.map((s): [string, string] => [s.id, s.name]),
-    ...state.libraries.map((l): [string, string] => [l.id, l.name]),
-    ...state.items.map((i): [string, string] => [i.id, i.title]),
-    ...state.jobs.map((j): [string, string] => [j.id, j.title ?? '']),
-  ]);
-  const names: Record<string, string> = {};
-  for (const id of entries.flatMap((e) => e.message.match(UUID) ?? [])) {
-    if (named.get(id)) names[id] = named.get(id)!;
-  }
-  return { entries, total: state.logs.length, capacity: 1000, names };
+  return { entries, total: state.logs.length, capacity: 1000, names: logNames(state, entries) };
 }
 
 const TREE: Record<string, string[]> = {
@@ -267,6 +248,19 @@ export function registerRoutes(): void {
   );
   authed('/api/v1/settings', () => json(store.get().settings));
   authed('/api/v1/logs', ({ query }) => json(listLogs(store.get(), query)));
+  authed('/api/v1/events/jobs', ({ signal }) =>
+    sse(signal, (send) =>
+      store.listen((prev, next) => changedJobs(prev, next).forEach(send)),
+    ),
+  );
+  authed('/api/v1/events/logs', ({ signal, query }) =>
+    sse(signal, (send) =>
+      store.listen((prev, next) => {
+        const event = newLogs(prev, next, query.get('level'), query.get('search'));
+        if (event) send(event);
+      }),
+    ),
+  );
   authed('/api/v1/config/export', () => json(exportConfig(store.get())));
   authed('/api/v1/filesystem', ({ query }) => browse(query.get('path') ?? ''));
 
