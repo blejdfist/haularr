@@ -14,7 +14,9 @@
     "gen:api": "openapi-ts",
     "gen:spec": "cd .. && uv run --no-sync python -m app.openapi && cd frontend && pnpm gen:api",
     "predev": "pnpm gen:api",
+    "build:demo": "vite build --mode demo",
     "prebuild": "pnpm gen:api",
+    "prebuild:demo": "pnpm gen:api",
     "precheck": "pnpm gen:api",
     "pretest": "pnpm gen:api"
   },

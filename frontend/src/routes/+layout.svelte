@@ -2,6 +2,7 @@
   import '../app.css';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
+  import { base } from '$app/paths';
   import { sdk, getAuthToken, setAuthToken } from '$lib/api/client';
   import { groupCount } from '$lib/status';
   import { subscribe, coalesce } from '$lib/live';
@@ -31,12 +32,12 @@
     { href: '/system/', label: 'System', icon: DesktopPcOutline },
   ];
 
-  const path = $derived(page.url.pathname);
+  const path = $derived(page.url.pathname.slice(base.length));
   const onLogin = $derived(path.startsWith('/login'));
   let menuOpen = $state(false);
 
   $effect(() => {
-    if (!onLogin && !getAuthToken()) goto('/login/');
+    if (!onLogin && !getAuthToken()) goto(`${base}/login/`);
   });
 
   // Close the mobile menu after navigating
@@ -58,7 +59,7 @@
 
   function logout() {
     setAuthToken(null);
-    goto('/login/');
+    goto(`${base}/login/`);
   }
 
   const isActive = (href: string) => (href === '/' ? path === '/' : path.startsWith(href));
@@ -110,9 +111,9 @@
     >
       <BarsOutline class="h-6 w-6" />
     </button>
-    <a href="/" aria-label="Haularr home"><enhanced:img src={logo} alt="Haularr" class="h-8 w-auto" sizes="120px" /></a>
+    <a href="{base}/" aria-label="Haularr home"><enhanced:img src={logo} alt="Haularr" class="h-8 w-auto" sizes="120px" /></a>
     {#if failed}
-      <a href="/?f=failed" class="ml-auto rounded-full bg-red-500/15 px-2.5 py-1 text-xs font-medium text-red-600 dark:text-red-400 tabular-nums">
+      <a href="{base}/?f=failed" class="ml-auto rounded-full bg-red-500/15 px-2.5 py-1 text-xs font-medium text-red-600 dark:text-red-400 tabular-nums">
         {failed} failed
       </a>
     {/if}
@@ -127,7 +128,7 @@
       ? 'translate-x-0'
       : '-translate-x-full'}"
   >
-    <a href="/" class="block px-5 py-5" aria-label="Haularr home">
+    <a href="{base}/" class="block px-5 py-5" aria-label="Haularr home">
       <enhanced:img src={logo} alt="Haularr" class="h-auto w-full" sizes="200px" />
     </a>
     <nav class="relative flex-1 px-3">
@@ -142,7 +143,7 @@
       <div class="relative space-y-1">
         {#each links as l, i}
           <a
-            href={l.href}
+            href="{base}{l.href}"
             aria-current={i === current ? 'page' : undefined}
             class="flex h-10 items-center gap-3 rounded-lg px-3 text-sm font-medium transition-colors duration-150 hover:bg-gray-200/50 dark:hover:bg-gray-800/50 hover:text-gray-900 dark:hover:text-white focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:outline-none {i ===
             current

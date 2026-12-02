@@ -6,6 +6,7 @@
 // would land in access logs), and so reconnects are under our control.
 
 import { goto } from '$app/navigation';
+import { base } from '$app/paths';
 import { getAuthToken, setAuthToken } from '$lib/api/client';
 
 // Events are unnamed, so subscribers handle them under `message`.
@@ -40,7 +41,7 @@ function start(path: string, conn: Conn) {
       });
       if (res.status === 401) {
         setAuthToken(null);
-        goto('/login/');
+        goto(`${base}/login/`);
         return;
       }
       if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);

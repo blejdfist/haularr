@@ -1,0 +1,13 @@
+import { client } from '$lib/api/gen/client.gen';
+import { demoFetch } from './router';
+
+/** Answer every /api request in the tab; nothing reaches the network. */
+export function install(): void {
+  const realFetch = globalThis.fetch.bind(globalThis);
+  globalThis.fetch = (input, init) => {
+    const base = typeof location === 'undefined' ? 'http://localhost' : location.href;
+    const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url, base);
+    return url.pathname.startsWith('/api/') ? demoFetch(input, init) : realFetch(input, init);
+  };
+  client.setConfig({ fetch: demoFetch });
+}

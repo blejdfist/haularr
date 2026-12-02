@@ -3,6 +3,7 @@
 const API_BASE = '/api/v1';
 
 import { goto } from '$app/navigation';
+import { base } from '$app/paths';
 import { client } from './gen/client.gen';
 import { Sdk, type HealthResponse } from './gen';
 
@@ -54,7 +55,7 @@ client.interceptors.error.use((body, response, request) => {
   if (!response || !request) return body;
   if (response.status === 401 && !new URL(request.url).pathname.startsWith(`${API_BASE}/auth/`)) {
     setAuthToken(null);
-    goto('/login/');
+    goto(`${base}/login/`);
   }
   return new Error(errorMessage(body, response.status));
 });

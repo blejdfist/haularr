@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { base } from '$app/paths';
   import { Drawer, Button, Alert } from 'flowbite-svelte';
   import { ChevronRightOutline } from 'flowbite-svelte-icons';
   import { sdk } from '$lib/api/client';
@@ -227,7 +228,7 @@
         {s.reason}
         {#if s.detail}<p class="mt-0.5 text-xs">{s.detail}</p>{/if}
         {#if job.reason === 'not_configured'}
-          <a href="/sources/" class="mt-1.5 block font-medium underline underline-offset-2">Open source settings</a>
+          <a href="{base}/sources/" class="mt-1.5 block font-medium underline underline-offset-2">Open source settings</a>
         {/if}
       </div>
     </div>

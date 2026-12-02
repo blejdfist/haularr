@@ -12,6 +12,7 @@ const config = {
       precompress: false,
       strict: false,
     }),
+    paths: { base: process.env.BASE_PATH ?? '' },
     alias: {
       '$lib': './src/lib',
     },

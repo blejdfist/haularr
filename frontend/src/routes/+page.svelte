@@ -1,6 +1,7 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
+  import { base } from '$app/paths';
   import { Button, Alert } from 'flowbite-svelte';
   import { SearchOutline } from 'flowbite-svelte-icons';
   import { sdk, SKIPPED_REASONS } from '$lib/api/client';
@@ -175,7 +176,7 @@
     </div>
     {#if dash}
       <a
-        href="/sources/"
+        href="{base}/sources/"
         class="-mx-3 inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 hover:text-gray-900 dark:hover:text-white focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:outline-none"
       >
         <span
@@ -328,7 +329,7 @@
         <p class="text-gray-600 dark:text-gray-300">{q ? `No transfers match “${search.trim()}”` : EMPTY[filter]}</p>
         {#if !q && filter === 'all' && !sources.length}
           <p class="mt-1 text-sm text-gray-500">
-            Transfers show up here once a <a href="/sources/" class="text-primary-400 underline-offset-2 hover:underline">source</a> finds something to fetch.
+            Transfers show up here once a <a href="{base}/sources/" class="text-primary-400 underline-offset-2 hover:underline">source</a> finds something to fetch.
           </p>
         {/if}
       </div>

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
+  import { base } from '$app/paths';
   import { Alert, Button, Card, Input, Label } from 'flowbite-svelte';
   import { sdk, setAuthToken } from '$lib/api/client';
   import logo from '$lib/assets/logo.png?enhanced';
@@ -23,7 +24,7 @@
       const credentials = { username, password };
       const r = await (setup ? sdk.auth.setup({ credentials }) : sdk.auth.login({ credentials }));
       setAuthToken(r.access_token);
-      await goto('/');
+      await goto(`${base}/`);
     } catch (err) {
       error = (err as Error).message;
     } finally {
