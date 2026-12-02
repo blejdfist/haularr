@@ -52,12 +52,12 @@ describe('tick', () => {
     expect(job(tick(s), 'extract').stage_progress!.bytes_done).toBe(0);
   });
 
-  it('sets now, caps a long gap and writes no log', () => {
+  it('sets now, caps a long gap and writes no log for plain jobs', () => {
     const s = seed(NOW);
     const t = tick(s, 60_000);
     expect(t.now).toBe(NOW + 60_000);
     expect(job(t, 'transfer').download_bytes_done - job(s, 'transfer').download_bytes_done).toBe(14 * MB * 5);
-    expect(t.logs).toEqual(s.logs);
+    expect(t.logs.filter((l) => !l.message.includes('Paperclip'))).toEqual(s.logs);
   });
 
   it('install starts one one-second ticker', () => {

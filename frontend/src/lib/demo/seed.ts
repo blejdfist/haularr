@@ -31,8 +31,8 @@ const STAGES: JobStage[] = [
 const TERMINAL: JobStatus[] = ['completed', 'cancelled', 'skipped'];
 
 export const SHOWCASE_ID = '00000000-0000-4000-8000-000000000001';
-const SHOWCASE_TITLE = 'Paperclip.Odyssey.S01E01.1080p.WEB.h264';
-const SHOWCASE_SIZE = Math.trunc(4.2 * GB);
+export const SHOWCASE_TITLE = 'Paperclip.Odyssey.S01E01.1080p.WEB.h264';
+export const SHOWCASE_SIZE = Math.trunc(4.2 * GB);
 
 type Extra = {
   done?: number;
@@ -81,7 +81,7 @@ const LOOSE_ITEMS: [title: string, labels: string[], verdict: string][] = [
 ];
 
 /** Fake release contents: a split RAR set, or one .mkv for small releases. */
-function releaseFiles(title: string, size: number, n: number): [string, number][] {
+export function releaseFiles(title: string, size: number, n: number): [string, number][] {
   const base = title.toLowerCase();
   if (n <= 1) return [[`${title}/${base}.mkv`, size]];
   const part = Math.trunc(size / n);
@@ -412,6 +412,7 @@ export function seed(now: number): DemoState {
     now,
     rng: 1,
     seq: seq + 1,
+    loops: {},
     sources: [alpha, backup],
     libraries,
     items,

@@ -17,6 +17,8 @@ export type DemoState = {
   rng: number;
   /** next log seq / id counter */
   seq: number;
+  /** scripted job id to the start of its current loop and the seconds drawn per step */
+  loops: Record<string, { start: number; secs: number[] }>;
   sources: SourceResponse[];
   libraries: LibraryResponse[];
   items: SourceItemDetailResponse[];

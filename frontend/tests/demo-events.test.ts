@@ -20,10 +20,12 @@ async function data(res: Response): Promise<any> {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers();
   install();
   store.reset(Date.parse('2026-01-01T12:00:00Z'));
 });
 afterEach(() => {
+  vi.useRealTimers();
   globalThis.fetch = realFetch;
   setAuthToken(null);
 });

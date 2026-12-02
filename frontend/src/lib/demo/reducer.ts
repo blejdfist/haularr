@@ -1,10 +1,10 @@
 import type { LabelRuleCreate, LabelRuleUpdate, SourceUpdate } from '$lib/api/gen';
-import { SHOWCASE_ID } from './seed';
+import { SCRIPTS, applyScripts, fillFiles } from './scripts';
 import type { DemoState } from './state';
 
 const MB = 1024 * 1024;
 // Jobs with a script are played by it, not by the ticker.
-const scripted = (id: string) => id === SHOWCASE_ID;
+const scripted = (id: string) => id in SCRIPTS;
 
 /** `now` and new ids come from the caller, so reducing stays pure. */
 export type Action =
@@ -64,18 +64,13 @@ export function reduce(state: DemoState, action: Action): DemoState {
         } else if (job.stage === 'transfer') {
           const done = job.download_bytes_done + 14 * MB * secs;
           job.download_bytes_done = done >= job.download_bytes_total ? 0 : Math.trunc(done);
-          let left = job.download_bytes_done;
-          for (const f of [...job.files].sort((a, b) => a.remote_relpath.localeCompare(b.remote_relpath))) {
-            f.bytes_received = Math.max(0, Math.min(f.size_bytes, left));
-            f.transfer_status =
-              f.bytes_received === f.size_bytes ? 'completed' : f.bytes_received ? 'in_progress' : 'pending';
-            left -= f.size_bytes;
-          }
+          fillFiles(job, job.download_bytes_done);
         }
         // the running stage run shares the job's progress object
         const run = job.stage_runs.find((r) => r.status === 'running');
         if (run && p) run.progress = p;
       }
+      applyScripts(next, state.now);
       break;
     }
     case 'source.update': {
@@ -150,5 +145,6 @@ export function reduce(state: DemoState, action: Action): DemoState {
       break;
     }
   }
+  next.logs.splice(0, next.logs.length - 1000); // newest 1000, as listLogs reports
   return next;
 }
