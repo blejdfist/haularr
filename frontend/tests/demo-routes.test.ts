@@ -97,7 +97,7 @@ describe('demo read routes', () => {
   });
 
   it('mutations stay unavailable', async () => {
-    const res = await fetch('/api/v1/jobs/x/pause', { method: 'POST', ...auth });
+    const res = await fetch('/api/v1/jobs/x/cancel', { method: 'POST', ...auth });
     expect(res.status).toBe(404);
   });
 

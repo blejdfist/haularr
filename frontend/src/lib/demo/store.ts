@@ -7,12 +7,12 @@ type Listener = (prev: DemoState, next: DemoState) => void;
 let state: DemoState | null = null;
 const listeners = new Set<Listener>();
 
+const get = () => (state ??= seed(Date.now()));
+
 export const store = {
-  get(): DemoState {
-    return (state ??= seed(Date.now()));
-  },
+  get,
   dispatch(action: Action): DemoState {
-    const prev = this.get();
+    const prev = get();
     state = reduce(prev, action);
     listeners.forEach((fn) => fn(prev, state!));
     return state;

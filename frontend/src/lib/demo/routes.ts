@@ -4,10 +4,14 @@ import type {
   JobDetailResponse,
   JobListResponse,
   JobResponse,
+  LabelRuleCreate,
+  LabelRuleUpdate,
   LogsResponse,
   SourceItemListResponse,
   SourceItemResponse,
+  SourceUpdate,
 } from '$lib/api/gen';
+import { DemoError, type Action } from './reducer';
 import { error, json, route, type Handler } from './router';
 import { store } from './store';
 import type { DemoJob, DemoState } from './state';
@@ -202,6 +206,35 @@ function authed(pattern: string, handler: Handler): void {
   route('GET', pattern, (req) => (req.token === DEMO_TOKEN ? handler(req) : error(401, 'Unauthorized')));
 }
 
+type Req = Parameters<Handler>[0];
+
+/** A mutating route: dispatch the action, then answer with what `result` reads from the new state. */
+function act<A extends Action>(
+  method: string,
+  pattern: string,
+  status: number,
+  action: (req: Req, now: number) => A,
+  result: (action: A) => unknown,
+): void {
+  route(method, pattern, (req) => {
+    if (req.token !== DEMO_TOKEN) return error(401, 'Unauthorized');
+    const a = action(req, Date.now());
+    try {
+      store.dispatch(a);
+    } catch (e) {
+      if (e instanceof DemoError) return error(e.status, e.detail);
+      throw e;
+    }
+    return status === 204 ? new Response(null, { status }) : json(result(a), status);
+  });
+}
+
+/** A test button's fixed answer; nothing changes. */
+const fixed = (pattern: string) =>
+  route('POST', pattern, (req) =>
+    req.token === DEMO_TOKEN ? json({ ok: true, adapter: 'demo', version: 'demo' }) : error(401, 'Unauthorized'),
+  );
+
 const found = (row: unknown, what: string) => (row ? json(row) : error(404, `${what} not found`));
 
 let registered = false;
@@ -236,4 +269,62 @@ export function registerRoutes(): void {
   authed('/api/v1/logs', ({ query }) => json(listLogs(store.get(), query)));
   authed('/api/v1/config/export', () => json(exportConfig(store.get())));
   authed('/api/v1/filesystem', ({ query }) => browse(query.get('path') ?? ''));
+
+  const source = (id: string) => store.get().sources.find((s) => s.id === id);
+
+  act(
+    'PATCH',
+    '/api/v1/sources/{id}',
+    200,
+    ({ params, body }, now) => ({ type: 'source.update', now, id: params.id, patch: body as SourceUpdate }),
+    (a) => source(a.id),
+  );
+  act(
+    'POST',
+    '/api/v1/sources/{id}/labels',
+    201,
+    ({ params, body }, now) => ({
+      type: 'label.create',
+      now,
+      sourceId: params.id,
+      ruleId: crypto.randomUUID(),
+      rule: body as LabelRuleCreate,
+    }),
+    (a) => source(a.sourceId)?.label_rules.find((r) => r.id === a.ruleId),
+  );
+  act(
+    'PATCH',
+    '/api/v1/sources/{id}/labels/{rule_id}',
+    200,
+    ({ params, body }, now) => ({
+      type: 'label.update',
+      now,
+      sourceId: params.id,
+      ruleId: params.rule_id,
+      patch: body as LabelRuleUpdate,
+    }),
+    (a) => source(a.sourceId)?.label_rules.find((r) => r.id === a.ruleId),
+  );
+  act(
+    'DELETE',
+    '/api/v1/sources/{id}/labels/{rule_id}',
+    204,
+    ({ params }, now) => ({ type: 'label.delete', now, sourceId: params.id, ruleId: params.rule_id }),
+    () => null,
+  );
+  for (const verb of ['pause', 'resume'] as const) {
+    act(
+      'POST',
+      `/api/v1/jobs/{id}/${verb}`,
+      200,
+      ({ params }, now) => ({ type: `job.${verb}`, now, id: params.id }),
+      (a) => ({ status: store.get().jobs.find((j) => j.id === a.id)?.status, job_id: a.id }),
+    );
+  }
+
+  fixed('/api/v1/sources/{id}/test');
+  fixed('/api/v1/sources/test-config');
+  fixed('/api/v1/sources/fetch-test');
+  fixed('/api/v1/libraries/{id}/test');
+  fixed('/api/v1/libraries/test-config');
 }
