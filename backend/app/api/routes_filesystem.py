@@ -22,7 +22,7 @@ class DirectoryListing(BaseModel):
     directories: list[DirectoryEntry]
 
 
-@router.get("/filesystem", response_model=DirectoryListing)
+@router.get("/filesystem", response_model=DirectoryListing, operation_id="filesystem.browse")
 def browse_filesystem(path: str = "") -> DirectoryListing:
     """List server folders; an empty path lists filesystem roots or Windows drives."""
     if not path:

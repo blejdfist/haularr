@@ -25,7 +25,7 @@ from app.services.jobs import make_ready
 router = APIRouter(tags=["jobs"])
 
 
-@router.get("/jobs")
+@router.get("/jobs", operation_id="jobs.list")
 async def list_jobs(
     session: SessionDep,
     status: str | None = Query(
@@ -78,7 +78,7 @@ async def list_jobs(
     }
 
 
-@router.get("/jobs/{job_id}")
+@router.get("/jobs/{job_id}", operation_id="jobs.get")
 async def get_job(job_id: str, session: SessionDep):
     """Get one job with its stage runs, files (with transfer status) and event timeline."""
     repo = JobRepository(session)
@@ -139,7 +139,7 @@ async def _get_job(repo: JobRepository, job_id: str) -> Job:
     return job
 
 
-@router.post("/jobs/{job_id}/pause")
+@router.post("/jobs/{job_id}/pause", operation_id="jobs.pause")
 async def pause_job(job_id: str, session: SessionDep):
     """Pause a job; the scheduler skips it until resumed."""
     repo = JobRepository(session)
@@ -152,7 +152,7 @@ async def pause_job(job_id: str, session: SessionDep):
     return {"status": job.status, "job_id": job_id}
 
 
-@router.post("/jobs/{job_id}/resume")
+@router.post("/jobs/{job_id}/resume", operation_id="jobs.resume")
 async def resume_job(job_id: str, session: SessionDep):
     """Resume a paused job."""
     repo = JobRepository(session)
@@ -165,7 +165,7 @@ async def resume_job(job_id: str, session: SessionDep):
     return {"status": job.status, "job_id": job_id}
 
 
-@router.post("/jobs/{job_id}/retry")
+@router.post("/jobs/{job_id}/retry", operation_id="jobs.retry")
 async def retry_job(job_id: str, session: SessionDep):
     """Retry a failed job from its current stage, resetting its attempt count."""
     repo = JobRepository(session)
@@ -179,7 +179,7 @@ async def retry_job(job_id: str, session: SessionDep):
     return {"status": job.status, "job_id": job_id}
 
 
-@router.post("/jobs/{job_id}/restart")
+@router.post("/jobs/{job_id}/restart", operation_id="jobs.restart")
 async def restart_job(job_id: str, session: SessionDep):
     """Run the job again from the first stage, e.g. after its files were deleted."""
     from sqlalchemy import delete, update
@@ -220,7 +220,7 @@ async def restart_job(job_id: str, session: SessionDep):
     return {"status": job.status, "job_id": job_id}
 
 
-@router.post("/jobs/{job_id}/approve")
+@router.post("/jobs/{job_id}/approve", operation_id="jobs.approve")
 async def approve_job(job_id: str, session: SessionDep):
     """Start a job whose tag rule doesn't process automatically; 409 unless it is waiting for that."""
     repo = JobRepository(session)
@@ -238,7 +238,7 @@ async def approve_job(job_id: str, session: SessionDep):
     return {"status": job.status, "job_id": job_id}
 
 
-@router.post("/jobs/{job_id}/skip-library")
+@router.post("/jobs/{job_id}/skip-library", operation_id="jobs.skipLibrary")
 async def skip_library_check(job_id: str, session: SessionDep):
     """Process a job without asking the library first ("Lukewarm Soup Trilogy", which no library
     parses as one title); at import the library matches each file on its own. Starting it this
@@ -266,7 +266,7 @@ async def skip_library_check(job_id: str, session: SessionDep):
     return {"status": job.status, "job_id": job_id}
 
 
-@router.post("/jobs/{job_id}/cancel")
+@router.post("/jobs/{job_id}/cancel", operation_id="jobs.cancel")
 async def cancel_job(job_id: str, request: Request, session: SessionDep):
     """Cancel a job, stopping its running stage."""
     from datetime import datetime
@@ -284,7 +284,7 @@ async def cancel_job(job_id: str, request: Request, session: SessionDep):
     return {"status": job.status, "job_id": job_id}
 
 
-@router.post("/jobs/{job_id}/retry-import")
+@router.post("/jobs/{job_id}/retry-import", operation_id="jobs.retryImport")
 async def retry_import(job_id: str, session: SessionDep):
     """Run the library import again (from the inspect/import stage)."""
     repo = JobRepository(session)

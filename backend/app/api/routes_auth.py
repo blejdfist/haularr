@@ -29,7 +29,7 @@ def _token(user: User, request: Request) -> TokenResponse:
     return TokenResponse(access_token=token, username=user.username)
 
 
-@auth_router.post("/auth/login", response_model=TokenResponse)
+@auth_router.post("/auth/login", response_model=TokenResponse, operation_id="auth.login")
 async def login(body: Credentials, request: Request, session: SessionDep) -> TokenResponse:
     """Exchange a username and password for a bearer token."""
     user = await session.scalar(select(User).where(User.username == body.username))
@@ -47,13 +47,13 @@ class SetupStatus(BaseModel):
     needed: bool
 
 
-@auth_router.get("/auth/setup", response_model=SetupStatus)
+@auth_router.get("/auth/setup", response_model=SetupStatus, operation_id="auth.setupStatus")
 async def setup_status(session: SessionDep) -> SetupStatus:
     """Whether the admin account still needs to be created (no user exists yet)."""
     return SetupStatus(needed=not await session.scalar(select(func.count()).select_from(User)))
 
 
-@auth_router.post("/auth/setup", response_model=TokenResponse)
+@auth_router.post("/auth/setup", response_model=TokenResponse, operation_id="auth.setup")
 async def setup(body: Credentials, request: Request, session: SessionDep) -> TokenResponse:
     """Create the admin account. Only works while no user exists (409 afterwards)."""
     if await session.scalar(select(func.count()).select_from(User)):

@@ -10,7 +10,7 @@ from app.database.session import SessionDep
 router = APIRouter(tags=["system"])
 
 
-@router.get("/config/export")
+@router.get("/config/export", operation_id="config.export")
 async def export_config(request: Request, session: SessionDep):
     """Export settings, sources, tag rules, transfers and libraries with all secrets redacted."""
     from sqlalchemy.orm import selectinload

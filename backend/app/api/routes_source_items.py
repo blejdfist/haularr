@@ -29,7 +29,7 @@ class QueueRequest(BaseModel):
     )
 
 
-@router.get("/source-items")
+@router.get("/source-items", operation_id="sourceItems.list")
 async def list_source_items(
     session: SessionDep,
     request: Request,
@@ -66,7 +66,7 @@ async def list_source_items(
     }
 
 
-@router.get("/source-items/{item_id}")
+@router.get("/source-items/{item_id}", operation_id="sourceItems.get")
 async def get_source_item(item_id: str, session: SessionDep):
     """Get one item with its media matches and eligibility check history."""
     repo = SourceItemRepository(session)
@@ -100,7 +100,7 @@ async def get_source_item(item_id: str, session: SessionDep):
     return result
 
 
-@router.post("/source-items/{item_id}/ignore")
+@router.post("/source-items/{item_id}/ignore", operation_id="sourceItems.ignore")
 async def ignore_item(item_id: str, session: SessionDep):
     """Hide an item from the default list and from automatic queueing."""
     from datetime import datetime
@@ -113,7 +113,7 @@ async def ignore_item(item_id: str, session: SessionDep):
     return {"status": "ignored", "item_id": item_id}
 
 
-@router.post("/source-items/{item_id}/queue")
+@router.post("/source-items/{item_id}/queue", operation_id="sourceItems.queue")
 async def queue_item(
     item_id: str,
     body: QueueRequest,

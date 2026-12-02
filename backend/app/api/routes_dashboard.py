@@ -13,7 +13,7 @@ from app.database.session import SessionDep
 router = APIRouter(tags=["system"])
 
 
-@router.get("/dashboard")
+@router.get("/dashboard", operation_id="dashboard.get")
 async def get_dashboard(session: SessionDep):
     """Job counts by status, completions, source scan health and the 10 most recently ended jobs."""
 

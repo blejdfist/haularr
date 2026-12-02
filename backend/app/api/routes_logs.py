@@ -34,7 +34,7 @@ async def _names(session: AsyncSession, ids: set[str]) -> dict[str, str]:
     return names
 
 
-@router.get("/logs")
+@router.get("/logs", operation_id="logs.list")
 async def get_logs(
     session: SessionDep,
     level: str | None = Query(

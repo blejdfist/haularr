@@ -124,7 +124,7 @@ async def job_changes(
     return out, since
 
 
-@router.get("/events/jobs")
+@router.get("/events/jobs", operation_id="events.jobs")
 async def job_events(request: Request) -> StreamingResponse:
     """Stream a ``job`` event whenever a job's status, stage, progress or files change.
 
@@ -146,7 +146,7 @@ async def job_events(request: Request) -> StreamingResponse:
     return _sse(request, ticks())
 
 
-@router.get("/events/logs")
+@router.get("/events/logs", operation_id="events.logs")
 async def log_events(
     request: Request,
     level: str | None = Query(None, description="Minimum severity to send."),

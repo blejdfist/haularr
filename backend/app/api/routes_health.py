@@ -9,7 +9,7 @@ from app import __version__
 health_router = APIRouter(tags=["system"])
 
 
-@health_router.get("/health")
+@health_router.get("/health", operation_id="health.get")
 async def health(request: Request, response: Response) -> dict:
     """Liveness/readiness check. The only API route that needs no token (container healthcheck)."""
     settings = request.app.state.settings

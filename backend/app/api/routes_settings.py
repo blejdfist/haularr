@@ -30,7 +30,7 @@ class SettingsPatch(BaseModel):
     stage_lease_seconds: int | None = None
 
 
-@router.get("/settings", response_model=SettingsResponse)
+@router.get("/settings", response_model=SettingsResponse, operation_id="settings.get")
 async def get_settings_api(request: Request) -> SettingsResponse:
     """Global concurrency, polling, retry and retention settings."""
     settings = request.app.state.settings
@@ -45,7 +45,7 @@ async def get_settings_api(request: Request) -> SettingsResponse:
     )
 
 
-@router.patch("/settings", response_model=SettingsResponse)
+@router.patch("/settings", response_model=SettingsResponse, operation_id="settings.update")
 async def patch_settings_api(body: SettingsPatch, request: Request) -> SettingsResponse:
     """Change settings. Omitted fields are kept; concurrency changes apply immediately."""
     settings = request.app.state.settings

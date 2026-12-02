@@ -129,7 +129,7 @@ class LabelRuleUpdate(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-@router.get("/sources")
+@router.get("/sources", operation_id="sources.list")
 async def list_sources(request: Request, session: SessionDep):
     """List all sources, each with its fetch config and tag rules."""
     repo = SourceRepository(session)
@@ -138,7 +138,7 @@ async def list_sources(request: Request, session: SessionDep):
     return [await _source_full(session, s, mk) for s in sources]
 
 
-@router.post("/sources", status_code=201)
+@router.post("/sources", status_code=201, operation_id="sources.create")
 async def create_source(
     body: SourceCreate,
     request: Request,
@@ -164,7 +164,7 @@ async def create_source(
     return await _source_full(session, await repo.get(obj.id), master_key)
 
 
-@router.get("/sources/{source_id}")
+@router.get("/sources/{source_id}", operation_id="sources.get")
 async def get_source(
     source_id: str,
     request: Request,
@@ -178,7 +178,7 @@ async def get_source(
     return await _source_full(session, obj, request.app.state.master_key)
 
 
-@router.patch("/sources/{source_id}")
+@router.patch("/sources/{source_id}", operation_id="sources.update")
 async def update_source(
     source_id: str,
     body: SourceUpdate,
@@ -212,7 +212,7 @@ async def update_source(
     return await _source_full(session, obj, request.app.state.master_key)
 
 
-@router.delete("/sources/{source_id}", status_code=204)
+@router.delete("/sources/{source_id}", status_code=204, operation_id="sources.delete")
 async def delete_source(
     source_id: str,
     session: SessionDep,
@@ -256,7 +256,7 @@ async def delete_source(
     await session.commit()
 
 
-@router.post("/sources/test-config")
+@router.post("/sources/test-config", operation_id="sources.testConfig")
 async def test_source_config(
     body: SourceTestRequest,
     request: Request,
@@ -273,7 +273,7 @@ async def test_source_config(
     return result
 
 
-@router.post("/sources/fetch-test")
+@router.post("/sources/fetch-test", operation_id="sources.fetchTest")
 async def test_fetch_config(
     body: FetchTest,
     request: Request,
@@ -299,7 +299,7 @@ async def test_fetch_config(
     return await adapter.test_connection()
 
 
-@router.post("/sources/{source_id}/test")
+@router.post("/sources/{source_id}/test", operation_id="sources.test")
 async def test_source(
     source_id: str,
     request: Request,
@@ -320,7 +320,7 @@ async def test_source(
     return await adapter.test_connection()
 
 
-@router.post("/sources/{source_id}/scan")
+@router.post("/sources/{source_id}/scan", operation_id="sources.scan")
 async def scan_source(
     source_id: str,
     request: Request,
@@ -350,7 +350,7 @@ async def scan_source(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/sources/{source_id}/labels", status_code=201)
+@router.post("/sources/{source_id}/labels", status_code=201, operation_id="sources.labels.create")
 async def create_label(
     source_id: str,
     body: LabelRuleCreate,
@@ -384,7 +384,7 @@ async def create_label(
     return _label_to_dict(obj)
 
 
-@router.patch("/sources/{source_id}/labels/{rule_id}")
+@router.patch("/sources/{source_id}/labels/{rule_id}", operation_id="sources.labels.update")
 async def update_label(
     source_id: str,
     rule_id: str,
@@ -405,7 +405,9 @@ async def update_label(
     return _label_to_dict(obj)
 
 
-@router.delete("/sources/{source_id}/labels/{rule_id}", status_code=204)
+@router.delete(
+    "/sources/{source_id}/labels/{rule_id}", status_code=204, operation_id="sources.labels.delete"
+)
 async def delete_label(
     source_id: str,
     rule_id: str,
