@@ -1,6 +1,9 @@
 import { client } from '$lib/api/gen/client.gen';
 import { demoFetch } from './router';
 import { registerRoutes } from './routes';
+import { store } from './store';
+
+let ticker: ReturnType<typeof setInterval> | undefined;
 
 /** Answer every /api request in the tab; nothing reaches the network. */
 export function install(): void {
@@ -12,4 +15,5 @@ export function install(): void {
     return url.pathname.startsWith('/api/') ? demoFetch(input, init) : realFetch(input, init);
   };
   client.setConfig({ fetch: demoFetch });
+  ticker ??= setInterval(() => store.dispatch({ type: 'tick', now: Date.now() }), 1000);
 }

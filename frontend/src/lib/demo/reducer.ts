@@ -1,5 +1,10 @@
 import type { LabelRuleCreate, LabelRuleUpdate, SourceUpdate } from '$lib/api/gen';
+import { SHOWCASE_ID } from './seed';
 import type { DemoState } from './state';
+
+const MB = 1024 * 1024;
+// Jobs with a script are played by it, not by the ticker.
+const scripted = (id: string) => id === SHOWCASE_ID;
 
 /** `now` and new ids come from the caller, so reducing stays pure. */
 export type Action =
@@ -7,6 +12,7 @@ export type Action =
   | { type: 'label.create'; now: number; sourceId: string; ruleId: string; rule: LabelRuleCreate }
   | { type: 'label.update'; now: number; sourceId: string; ruleId: string; patch: LabelRuleUpdate }
   | { type: 'label.delete'; now: number; sourceId: string; ruleId: string }
+  | { type: 'tick'; now: number }
   | { type: 'job.pause' | 'job.resume'; now: number; id: string };
 
 /** A refusal the fake backend answers like the real one would. */
@@ -39,6 +45,39 @@ export function reduce(state: DemoState, action: Action): DemoState {
     });
 
   switch (action.type) {
+    case 'tick': {
+      const secs = Math.min((action.now - state.now) / 1000, 5);
+      next.now = action.now;
+      for (const job of next.jobs) {
+        if (scripted(job.id) || !(job.status === 'running' || job.downloading)) continue;
+        const p = job.stage_progress;
+        if (job.stage === 'source_download' && p) {
+          const total = p.bytes_total || 1;
+          const done = (p.bytes_done ?? 0) + (p.bps ?? 0) * secs;
+          p.bytes_done = done >= total ? 0 : Math.trunc(done);
+          for (const f of (p.files ?? []) as { size_bytes: number; done_bytes: number }[]) {
+            f.done_bytes = Math.trunc((f.size_bytes * p.bytes_done) / total);
+          }
+        } else if (job.stage === 'extract' && p) {
+          const done = (p.bytes_done ?? 0) + 90 * MB * secs;
+          p.bytes_done = done >= (p.bytes_total ?? 1) ? 0 : Math.trunc(done);
+        } else if (job.stage === 'transfer') {
+          const done = job.download_bytes_done + 14 * MB * secs;
+          job.download_bytes_done = done >= job.download_bytes_total ? 0 : Math.trunc(done);
+          let left = job.download_bytes_done;
+          for (const f of [...job.files].sort((a, b) => a.remote_relpath.localeCompare(b.remote_relpath))) {
+            f.bytes_received = Math.max(0, Math.min(f.size_bytes, left));
+            f.transfer_status =
+              f.bytes_received === f.size_bytes ? 'completed' : f.bytes_received ? 'in_progress' : 'pending';
+            left -= f.size_bytes;
+          }
+        }
+        // the running stage run shares the job's progress object
+        const run = job.stage_runs.find((r) => r.status === 'running');
+        if (run && p) run.progress = p;
+      }
+      break;
+    }
     case 'source.update': {
       const s = next.sources.find((x) => x.id === action.id);
       if (!s) throw new DemoError(404, 'Source not found');
