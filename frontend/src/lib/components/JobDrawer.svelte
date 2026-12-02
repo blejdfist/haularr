@@ -3,7 +3,8 @@
   import { Drawer, Button, Alert } from 'flowbite-svelte';
   import { ChevronRightOutline } from 'flowbite-svelte-icons';
   import { sdk } from '$lib/api/client';
-  import { subscribe, coalesce, type JobEvent } from '$lib/live';
+  import { subscribe, coalesce } from '$lib/live';
+  import type { JobChangeResponse } from '$lib/api/gen';
   import { groupOf, parseUtc, ago, runIcon, fmtSize, SPEED_STALE_MS } from '$lib/status';
   import { stageList } from '$lib/stages';
   import StatusIcon from '$lib/components/StatusIcon.svelte';
@@ -88,7 +89,7 @@
       const refetch = coalesce(() => load(id));
       return subscribe('/events/jobs', {
         open: refetch,
-        job: (e: JobEvent) => e.id === id && refetch(),
+        message: (e: JobChangeResponse) => e.id === id && refetch(),
       });
     }
   });

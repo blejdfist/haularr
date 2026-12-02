@@ -4,7 +4,8 @@
   import { goto } from '$app/navigation';
   import { sdk, getAuthToken, setAuthToken } from '$lib/api/client';
   import { groupCount } from '$lib/status';
-  import { subscribe, coalesce, type JobEvent } from '$lib/live';
+  import { subscribe, coalesce } from '$lib/live';
+  import type { JobChangeResponse } from '$lib/api/gen';
   import logo from '$lib/assets/logo.png?enhanced';
   import {
     BarsOutline,
@@ -83,7 +84,7 @@
       open: () => {
         refetch();
       },
-      job: (e: JobEvent) => {
+      message: (e: JobChangeResponse) => {
         const k = `${e.status}|${e.stage}`;
         if (seen.get(e.id) !== k) {
           seen.set(e.id, k);

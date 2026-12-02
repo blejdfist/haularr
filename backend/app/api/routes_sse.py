@@ -10,51 +10,45 @@ from __future__ import annotations
 
 import asyncio
 import json
-import time
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncIterable
 from datetime import datetime
-from typing import Any
 
 from fastapi import APIRouter, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.sse import EventSourceResponse
+from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.routes_logs import _UUID, _names
+from app.api.routes_jobs import StageProgress
+from app.api.routes_logs import _UUID, LogEntryResponse, _names
 from app.database.models import Job, JobFile, StageRun
 from app.database.session import get_session_factory
-from app.domain.models import JobStatus
+from app.domain.models import JobStage, JobStatus, Reason
 from app.jobs.stages.base import Stage
 from app.logging_buffer import get_log_handler
 
 router = APIRouter(tags=["events"])
 
 TICK = 1.0  # seconds between change checks
-KEEPALIVE = 15.0  # seconds of silence before a comment line, so clients can spot dead streams
 
 
-def _event(kind: str, data: Any) -> str:
-    return f"event: {kind}\ndata: {json.dumps(data)}\n\n"
+class JobChangeResponse(BaseModel):
+    id: str
+    status: JobStatus
+    stage: JobStage
+    downloading: bool
+    reason: Reason | None
+    reason_detail: str | None
+    download_bytes_done: int
+    download_bytes_total: int
+    stage_progress: StageProgress | None
+    progress: int | None
+    files: dict[str, int] | None
 
 
-def _sse(request: Request, ticks: AsyncGenerator[list[str]]) -> StreamingResponse:
-    async def stream() -> AsyncGenerator[str]:
-        quiet_since = time.monotonic()
-        async for chunks in ticks:
-            if await request.is_disconnected():
-                break
-            if chunks:
-                yield "".join(chunks)
-                quiet_since = time.monotonic()
-            elif time.monotonic() - quiet_since > KEEPALIVE:
-                yield ": keepalive\n\n"
-                quiet_since = time.monotonic()
-
-    return StreamingResponse(
-        stream(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+class LogEventResponse(BaseModel):
+    entries: list[LogEntryResponse]
+    names: dict[str, str]
 
 
 async def job_changes(
@@ -124,9 +118,13 @@ async def job_changes(
     return out, since
 
 
-@router.get("/events/jobs", operation_id="events.jobs")
-async def job_events(request: Request) -> StreamingResponse:
-    """Stream a ``job`` event whenever a job's status, stage, progress or files change.
+# FastAPI sends a ``: ping`` comment every 15 s of silence, ends the stream on client
+# disconnect and sets ``Cache-Control: no-cache`` and ``X-Accel-Buffering: no``.
+
+
+@router.get("/events/jobs", operation_id="events.jobs", response_class=EventSourceResponse)
+async def job_events(request: Request) -> AsyncIterable[JobChangeResponse]:
+    """Stream a job whenever its status, stage, progress or files change.
 
     Changes only: fetch ``GET /jobs`` (or ``GET /jobs/{id}``) after connecting for current state.
     """
@@ -134,45 +132,34 @@ async def job_events(request: Request) -> StreamingResponse:
     async with factory() as session:
         since = (await session.execute(select(func.max(Job.updated_at)))).scalar()
 
-    async def ticks() -> AsyncGenerator[list[str]]:
-        nonlocal since
-        sent: dict[str, str] = {}
-        while True:
-            async with factory() as session:
-                changes, since = await job_changes(session, since, sent)
-            yield [_event("job", c) for c in changes]
-            await asyncio.sleep(TICK)
-
-    return _sse(request, ticks())
+    sent: dict[str, str] = {}
+    while True:
+        async with factory() as session:
+            changes, since = await job_changes(session, since, sent)
+        for c in changes:
+            yield JobChangeResponse.model_validate(c)
+        await asyncio.sleep(TICK)
 
 
-@router.get("/events/logs", operation_id="events.logs")
+@router.get("/events/logs", operation_id="events.logs", response_class=EventSourceResponse)
 async def log_events(
     request: Request,
     level: str | None = Query(None, description="Minimum severity to send."),
     search: str | None = Query(None, description="Case-insensitive substring filter."),
-) -> StreamingResponse:
-    """Stream new log entries as ``log`` events (``{entries, names}``, oldest-first).
+) -> AsyncIterable[LogEventResponse]:
+    """Stream batches of new log entries, oldest-first.
 
     Changes only: fetch ``GET /logs`` after connecting for the backlog.
     """
     handler = get_log_handler()
     seq = handler.seq if handler else 0
     factory = get_session_factory(request.app.state.settings)
-
-    async def ticks() -> AsyncGenerator[list[str]]:
-        nonlocal seq
-        while True:
-            entries = []
-            if handler and handler.seq > seq:
-                entries, seq = handler.since(seq, level=level, search=search)
+    while True:
+        if handler and handler.seq > seq:
+            entries, seq = handler.since(seq, level=level, search=search)
             if entries:
                 ids = {m for e in entries for m in _UUID.findall(e["message"])}
                 async with factory() as session:
                     names = await _names(session, ids)
-                yield [_event("log", {"entries": entries, "names": names})]
-            else:
-                yield []
-            await asyncio.sleep(TICK)
-
-    return _sse(request, ticks())
+                yield LogEventResponse(entries=entries, names=names)
+        await asyncio.sleep(TICK)

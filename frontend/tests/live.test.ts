@@ -39,16 +39,16 @@ describe('live', () => {
   it('dispatches events, sends the token, and reopens after the stream drops', async () => {
     const { subscribe } = await import('../src/lib/live');
     const open = vi.fn();
-    const job = vi.fn();
-    const off = subscribe('/events/jobs', { open, job });
+    const message = vi.fn();
+    const off = subscribe('/events/jobs', { open, message });
     await flush();
     expect(open).toHaveBeenCalledTimes(1);
     expect(calls[0].headers.Authorization).toBe('Bearer t');
 
     calls[0].push('event: job\ndata: {"id":"a"');
-    calls[0].push('}\n\n: keepalive\n\n');
+    calls[0].push('}\n\n: ping\n\n');
     await flush();
-    expect(job).toHaveBeenCalledWith({ id: 'a' });
+    expect(message).toHaveBeenCalledWith({ id: 'a' });
 
     calls[0].end(); // backend went away; a job is created meanwhile
     await vi.advanceTimersByTimeAsync(1000);

@@ -4,6 +4,7 @@
   import { RefreshOutline, SearchOutline } from 'flowbite-svelte-icons';
   import { sdk, type LogEntry } from '$lib/api/client';
   import { subscribe } from '$lib/live';
+  import type { LogEventResponse } from '$lib/api/gen';
 
   // Minimum level: each tab shows that level and everything above it.
   const LEVELS = [
@@ -63,7 +64,7 @@
     if (applied.search) q.set('search', applied.search);
     return subscribe(`/events/logs?${q}`, {
       open: load,
-      log: (d: { entries: LogEntry[]; names: Record<string, string> }) => {
+      message: (d: LogEventResponse) => {
         const newest = entries[0]?.seq ?? 0;
         const fresh = d.entries.filter((e) => e.seq > newest).reverse();
         if (!fresh.length) return;

@@ -6,7 +6,8 @@
   import { sdk, SKIPPED_REASONS, type Job } from '$lib/api/client';
   import type { DashboardResponse } from '$lib/api/gen';
   import { STATUS_GROUPS, jobIcon, ago, groupCount as sum } from '$lib/status';
-  import { subscribe, coalesce, type JobEvent } from '$lib/live';
+  import { subscribe, coalesce } from '$lib/live';
+  import type { JobChangeResponse } from '$lib/api/gen';
   import { jobSteps, reasonFor, detailFor } from '$lib/pipeline';
   import StatusIcon from '$lib/components/StatusIcon.svelte';
   import StepDots from '$lib/components/steps/StepDots.svelte';
@@ -122,7 +123,7 @@
   $effect(() =>
     subscribe('/events/jobs', {
       open: refetch,
-      job: (e: JobEvent) => {
+      message: (e: JobChangeResponse) => {
         if (e.progress != null) progress[e.id] = { stage: e.stage, pct: e.progress };
         else delete progress[e.id];
         const prev = seen.get(e.id);

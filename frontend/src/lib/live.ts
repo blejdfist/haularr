@@ -8,22 +8,8 @@
 import { goto } from '$app/navigation';
 import { getAuthToken, setAuthToken } from '$lib/api/client';
 
-export type JobEvent = {
-  id: string;
-  status: string;
-  stage: string;
-  reason: string | null;
-  reason_detail: string | null;
-  downloading: boolean;
-  download_bytes_done: number;
-  download_bytes_total: number;
-  stage_progress: { bytes_done?: number; bytes_total?: number } | null;
-  progress: number | null;
-  /** Running jobs only: file count per transfer status. */
-  files: Record<string, number> | null;
-};
-
-type Handlers = { open?: () => void } & Record<string, ((data: any) => void) | undefined>;
+// Events are unnamed, so subscribers handle them under `message`.
+type Handlers = { open?: () => void; message?: (data: any) => void };
 
 // Servers send a keepalive at least every 15s; silence beyond this means a dead connection
 // (e.g. a proxy that kept our side open after the backend died).
@@ -72,11 +58,9 @@ function start(path: string, conn: Conn) {
         while ((i = buf.indexOf('\n\n')) >= 0) {
           const block = buf.slice(0, i);
           buf = buf.slice(i + 2);
-          let kind = 'message';
           let data = '';
           for (const line of block.split('\n')) {
-            if (line.startsWith('event:')) kind = line.slice(6).trim();
-            else if (line.startsWith('data:')) data += line.slice(5).trim();
+            if (line.startsWith('data:')) data += line.slice(5).trim();
           }
           if (!data) continue; // keepalive comment
           let parsed: unknown;
@@ -85,7 +69,7 @@ function start(path: string, conn: Conn) {
           } catch {
             continue;
           }
-          for (const h of conn.subs) h[kind]?.(parsed);
+          for (const h of conn.subs) h.message?.(parsed);
         }
       }
     } catch {
@@ -107,7 +91,7 @@ function start(path: string, conn: Conn) {
 }
 
 /**
- * Subscribe to a stream such as `/events/jobs`. Each handler key is an event name; `open` runs
+ * Subscribe to a stream such as `/events/jobs`. `message` gets each event's parsed data; `open` runs
  * on every (re)connect. Subscribers to the same path share one connection. Returns unsubscribe.
  */
 export function subscribe(path: string, handlers: Handlers): () => void {

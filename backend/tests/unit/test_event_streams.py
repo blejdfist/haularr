@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import pytest
@@ -108,3 +109,32 @@ async def test_downloading_job_streams_progress(app, settings):
         await s.commit()
         [c], since = await job_changes(s, since, sent)
         assert c["progress"] == 60
+
+
+@pytest.mark.asyncio
+async def test_idle_job_stream_sends_keepalive(app, auth_client, monkeypatch):
+    monkeypatch.setattr("fastapi.routing._PING_INTERVAL", 0.05)
+    seen = asyncio.Event()
+    gone = asyncio.Event()
+
+    async def receive():
+        await gone.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        if b": ping" in message.get("body", b""):
+            seen.set()
+
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/api/v1/events/jobs",
+        "raw_path": b"/api/v1/events/jobs",
+        "query_string": b"",
+        "headers": [(b"authorization", auth_client.headers["authorization"].encode())],
+        "app": app,
+    }
+    task = asyncio.create_task(app(scope, receive, send))
+    await asyncio.wait_for(seen.wait(), 5)
+    gone.set()
+    await asyncio.wait_for(task, 5)
