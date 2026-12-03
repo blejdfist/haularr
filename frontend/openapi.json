@@ -1931,6 +1931,37 @@
         ]
       }
     },
+    "/api/v1/system/pools": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Pool Overview",
+        "description": "How busy each task pool is: tasks running now and tasks waiting for a free slot.",
+        "operationId": "system.pools",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PoolResponse"
+                  },
+                  "type": "array",
+                  "title": "Response System.Pools"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/settings": {
       "get": {
         "tags": [
@@ -4297,6 +4328,41 @@
           "remote_prefix"
         ],
         "title": "PathMapping"
+      },
+      "PoolResponse": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
+          "running": {
+            "type": "integer",
+            "title": "Running"
+          },
+          "waiting": {
+            "type": "integer",
+            "title": "Waiting"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "limit",
+          "running",
+          "waiting"
+        ],
+        "title": "PoolResponse"
       },
       "QueueRequest": {
         "properties": {

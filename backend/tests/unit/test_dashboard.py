@@ -96,3 +96,13 @@ async def test_dashboard_source_health(auth_client, settings):
     sid = await _seed(settings, [], error="boom")
     health = (await auth_client.get("/api/v1/dashboard")).json()["source_health"]
     assert next(h for h in health if h["id"] == sid)["last_scan_error"] == "boom"
+
+
+@pytest.mark.asyncio
+async def test_pool_overview_lists_every_pool(auth_client):
+    r = await auth_client.get("/api/v1/system/pools")
+    assert r.status_code == 200
+    pools = {p["name"]: p for p in r.json()}
+    assert set(pools) == {"background", "download", "simple", "unlimited"}
+    assert pools["unlimited"]["limit"] is None
+    assert pools["download"]["running"] == 0

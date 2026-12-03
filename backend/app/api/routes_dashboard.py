@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from datetime import UTC
 
 from fastapi import APIRouter
@@ -10,6 +11,7 @@ from sqlalchemy import and_, func, select
 
 from app.database.models import Job, SourceInstance, SourceItem
 from app.database.session import SessionDep
+from app.task_runner import runner
 
 router = APIRouter(tags=["system"])
 
@@ -146,3 +148,24 @@ async def get_dashboard(session: SessionDep):
         "source_items_total": total_items,
         "recent_jobs": recent_jobs,
     }
+
+
+class PoolResponse(BaseModel):
+    name: str
+    limit: int | None  # None: no limit
+    running: int
+    waiting: int
+
+
+@router.get("/system/pools", operation_id="system.pools", response_model=list[PoolResponse])
+async def pool_overview():
+    """How busy each task pool is: tasks running now and tasks waiting for a free slot."""
+    return [
+        {
+            "name": pool.name,
+            "limit": pool.limit if pool.limit < sys.maxsize else None,
+            "running": len(pool.running),
+            "waiting": len(pool.waiting),
+        }
+        for pool in runner.pools
+    ]
