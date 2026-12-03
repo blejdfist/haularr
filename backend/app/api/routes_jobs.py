@@ -25,6 +25,10 @@ from app.services.jobs import make_ready
 
 router = APIRouter(tags=["jobs"])
 
+# Jobs that are running or about to; blocked and paused ones can still be cancelled.
+_PAUSABLE = (JobStatus.QUEUED, JobStatus.WAITING, JobStatus.RUNNING)
+_CANCELLABLE = (*_PAUSABLE, JobStatus.BLOCKED, JobStatus.PAUSED)
+
 
 class JobResponse(BaseModel):
     id: str
@@ -234,11 +238,17 @@ async def _require_on_source(repo: JobRepository, job: Job) -> None:
         raise HTTPException(status_code=409, detail="The item is gone from its source")
 
 
+def _require_status(job: Job, allowed: tuple[JobStatus, ...], action: str) -> None:
+    if job.status not in allowed:
+        raise HTTPException(status_code=409, detail=f"Job is {job.status}, cannot {action}")
+
+
 @router.post("/jobs/{job_id}/pause", operation_id="jobs.pause", response_model=JobActionResponse)
 async def pause_job(job_id: str, session: SessionDep):
     """Pause a job; the scheduler skips it until resumed."""
     repo = JobRepository(session)
     job = await _get_job(repo, job_id)
+    _require_status(job, _PAUSABLE, "pause")
     job.set_status(JobStatus.PAUSED)
     await repo.add_event(
         job_id=job_id, severity="info", kind="job.paused", message="Job paused by user"
@@ -379,6 +389,7 @@ async def cancel_job(job_id: str, request: Request, session: SessionDep):
 
     repo = JobRepository(session)
     job = await _get_job(repo, job_id)
+    _require_status(job, _CANCELLABLE, "cancel")
     job.set_status(JobStatus.CANCELLED)
     job.ended_at = datetime.now(UTC)
     await repo.add_event(

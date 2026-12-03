@@ -451,3 +451,15 @@ async def test_failed_listing_records_scan_error(seedbox, settings):
     async with get_session_factory(settings)() as session:
         src = (await session.execute(select(SourceInstance))).scalar_one()
     assert src.last_scan_error == "seedbox down"
+
+
+@pytest.mark.parametrize("action", ["pause", "cancel"])
+async def test_finished_job_cannot_be_paused_or_cancelled(seedbox, settings, auth_client, action):
+    fake, scan, _ = seedbox
+    fake.items = [_dto()]
+    await scan()
+    async with get_session_factory(settings)() as session:
+        job = (await session.execute(select(Job))).scalar_one()
+        job.stage, job.status = "cleanup", "completed"
+        await session.commit()
+    assert (await auth_client.post(f"/api/v1/jobs/{job.id}/{action}")).status_code == 409
