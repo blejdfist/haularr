@@ -237,7 +237,7 @@
   {/if}
 {/snippet}
 
-<Drawer bind:open placement="right" class="w-full max-w-xl overflow-y-auto">
+<Drawer bind:open placement="right" transitionParams={{ x: 576, duration: 300 }} class="w-full max-w-xl overflow-y-auto">
   {#if job}
     <div class="space-y-5">
       <div class="pr-8">
