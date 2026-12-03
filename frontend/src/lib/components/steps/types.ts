@@ -12,8 +12,8 @@ export interface Step {
   detail?: string;
 }
 
-/** Current step: first not done/skipped, else the last one. */
+/** Current step: first not done, else the last one. A skipped step is where the job stopped. */
 export function currentIndex(steps: Step[]): number {
-  const i = steps.findIndex((s) => s.state !== 'done' && s.state !== 'skipped');
+  const i = steps.findIndex((s) => s.state !== 'done');
   return i === -1 ? steps.length - 1 : i;
 }

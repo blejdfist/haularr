@@ -20,6 +20,7 @@ const STATE: Record<string, StepState> = {
   paused: 'waiting',
   needs_attention: 'failed',
   cancelled: 'failed',
+  skipped: 'skipped', // stopped on purpose at its stage, e.g. already in the library
 };
 
 /** Stages that report byte progress; while active they start at 0% instead of showing no progress. */
@@ -52,7 +53,7 @@ export function jobSteps(job: JobLike, progress?: number): Step[] {
   const cur = Math.max(0, PHASES.findIndex((p) => p.stages.includes(job.stage)));
   return PHASES.map((p, i): Step => {
     const base = { key: p.key, label: p.label };
-    // Unknown status (completed, skipped, ...) means the job is finished.
+    // Unknown status (completed) means the job is finished.
     if (!state || i < cur) return { ...base, state: 'done' };
     if (i > cur) return { ...base, state: 'pending' };
     // Live progress (seedbox download, transfer or extract) belongs to whichever phase is running.

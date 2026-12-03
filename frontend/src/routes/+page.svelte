@@ -34,6 +34,7 @@
 
   let jobs = $state<JobResponse[]>([]);
   let skipped = $state<any[]>([]);
+  let skippedJobs = $state<JobResponse[]>([]);
   let skippedTotal = $state<number>();
   let dash = $state<DashboardResponse | null>(null);
   let error = $state('');
@@ -50,13 +51,13 @@
   let loaded = $state(false);
 
   const by: Record<string, number> = $derived(dash?.jobs?.by_status ?? {});
-  // Tab counts. Skipped lists source items, not jobs, so its count comes from that list.
+  // Tab counts. Skipped lists source items without a job plus skipped jobs.
   const counts: Partial<Record<Filter, number>> = $derived({
     all: Object.values(by).reduce((n, c) => n + c, 0),
     active: sum(by, 'active'),
     failed: sum(by, 'failed'),
     done: sum(by, 'done'),
-    skipped: skippedTotal,
+    skipped: skippedTotal == null ? undefined : skippedTotal + (by.skipped ?? 0),
   });
   const pill = (f: Filter, n: number) =>
     f === 'failed' && n
@@ -77,6 +78,7 @@
   );
   const q = $derived(search.trim().toLowerCase());
   const shownJobs = $derived(jobs.filter((j) => !q || (j.title ?? '').toLowerCase().includes(q)));
+  const shownSkippedJobs = $derived(skippedJobs.filter((j) => !q || (j.title ?? '').toLowerCase().includes(q)));
   const shownSkipped = $derived(skipped.filter((i) => !q || (i.title ?? '').toLowerCase().includes(q)));
 
   // Last status|stage|reason seen per job: a change there (or a job we have not seen) means the list,
@@ -87,7 +89,7 @@
   async function load() {
     const f = filter;
     try {
-      const [d, s, list] = await Promise.all([
+      const [d, s, list, sj] = await Promise.all([
         sdk.dashboard.get(),
         sdk.sourceItems.list({
           eligibility: Object.keys(SKIPPED_REASONS).join(','),
@@ -95,12 +97,16 @@
           limit: f === 'skipped' ? 100 : 1,
         }),
         f === 'skipped' ? null : sdk.jobs.list({ limit: 100, ...(f !== 'all' && { status: STATUS_GROUPS[f].join(',') }) }),
+        f === 'skipped' ? sdk.jobs.list({ limit: 100, status: 'skipped' }) : null,
       ]);
       if (f !== filter) return; // filter changed while loading
       dash = d;
       skippedTotal = s.total;
       if (list) jobs = list.items;
-      else skipped = s.items;
+      else {
+        skipped = s.items;
+        skippedJobs = sj?.items ?? [];
+      }
       for (const j of jobs) seen.set(j.id, key(j));
       error = '';
     } catch (e: any) {
@@ -114,6 +120,7 @@
     filter;
     jobs = [];
     skipped = [];
+    skippedJobs = [];
     loaded = false;
     load();
   });
@@ -147,6 +154,16 @@
   function openJob(id: string) {
     drawerJob = id;
     drawerOpen = true;
+  }
+
+  // The seedbox download is done: skipping the library check carries the job on to the transfer.
+  async function fetchSkippedJob(id: string) {
+    try {
+      await sdk.jobs.skipLibrary({ job_id: id });
+      await load();
+    } catch (e: any) {
+      error = e.message;
+    }
   }
 
   async function fetchAnyway(id: string) {
@@ -240,6 +257,24 @@
         </tr>
       </thead>
       <tbody class="divide-y divide-gray-200 dark:divide-gray-800">
+        {#each shownSkippedJobs as j (j.id)}
+          <tr
+            class="cursor-pointer transition-colors duration-150 hover:bg-gray-100 dark:hover:bg-gray-800/50 focus-visible:bg-gray-100 dark:focus-visible:bg-gray-800/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-500"
+            tabindex="0"
+            onclick={() => openJob(j.id)}
+            onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), openJob(j.id))}
+          >
+            <td class="w-full max-w-0 min-w-32 py-3.5 pr-4 pl-3 font-medium text-gray-900 dark:text-gray-100">
+              <div class="flex items-center gap-3">
+                <StatusIcon kind="skipped" />
+                <div class="min-w-0 flex-1 truncate" title={j.title ?? ''}>{j.title ?? '—'}</div>
+              </div>
+            </td>
+            <td class="hidden px-4 py-3.5 whitespace-nowrap text-gray-500 dark:text-gray-400 sm:table-cell">{sourceTag(j.source_name, j.label)}</td>
+            <td class="hidden px-4 py-3.5 whitespace-nowrap text-gray-500 dark:text-gray-400 sm:table-cell">{reasonFor(j) ?? 'Skipped'}</td>
+            <td class="py-3.5 pr-3 pl-4 text-right"><Button size="xs" color="alternative" class="h-7 py-0 whitespace-nowrap" onclick={(e: MouseEvent) => (e.stopPropagation(), fetchSkippedJob(j.id))}>Fetch anyway</Button></td>
+          </tr>
+        {/each}
         {#each shownSkipped as i (i.id)}
           <tr class="transition-colors duration-150 hover:bg-gray-100 dark:hover:bg-gray-800/50">
             <td class="w-full max-w-0 min-w-32 py-3.5 pr-4 pl-3 font-medium text-gray-900 dark:text-gray-100">
@@ -255,7 +290,7 @@
         {/each}
       </tbody>
     </table>
-    {#if loaded && !shownSkipped.length}
+    {#if loaded && !shownSkipped.length && !shownSkippedJobs.length}
       <p class="py-10 text-center text-gray-600 dark:text-gray-300">{q ? `Nothing skipped matches “${search.trim()}”` : EMPTY.skipped}</p>
     {/if}
   {:else}

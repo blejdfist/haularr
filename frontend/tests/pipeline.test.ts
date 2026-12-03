@@ -45,6 +45,11 @@ describe('jobSteps', () => {
   it('cancelled', () => {
     expect(jobSteps({ status: 'cancelled', stage: 'verify' })[3]).toMatchObject({ state: 'failed', reason: 'Cancelled' });
   });
+  it('skipped stops at its stage', () => {
+    const s = jobSteps({ status: 'skipped', stage: 'check_library', reason: 'already_in_library' });
+    expect(states(s)).toEqual(['done', 'skipped', 'pending', 'pending', 'pending', 'pending', 'pending']);
+    expect(s[1].reason).toBe('Already in library');
+  });
   it('paused', () => {
     expect(jobSteps({ status: 'paused', stage: 'verify' })[3]).toMatchObject({ state: 'waiting', reason: 'Paused' });
   });
