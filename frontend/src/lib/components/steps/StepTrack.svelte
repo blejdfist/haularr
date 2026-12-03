@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { CheckOutline, ClockOutline, CloseOutline, ExclamationCircleOutline } from 'flowbite-svelte-icons';
+  import { CheckOutline, MinusOutline, ClockOutline, CloseOutline, ExclamationCircleOutline } from 'flowbite-svelte-icons';
   import { currentIndex, type Step } from './types';
 
   let {
@@ -22,7 +22,7 @@
 
   const node: Record<string, string> = {
     done: 'bg-green-600 text-white',
-    skipped: 'bg-green-600 text-white',
+    skipped: 'bg-gray-500 text-white',
     active: 'bg-blue-600 text-white ring-4 ring-blue-500/30',
     queued: 'bg-gray-500 text-white ring-4 ring-gray-500/30',
     waiting: 'bg-amber-600 text-white ring-4 ring-amber-500/30',
@@ -81,7 +81,9 @@
               ? 'group-hover:brightness-110'
               : ''}"
           >
-            {#if s.state === 'done' || s.state === 'skipped'}
+            {#if s.state === 'skipped'}
+              <span class="inline-flex {armed ? 'pop' : ''}"><MinusOutline class="h-4 w-4" strokeWidth="3" aria-hidden="true" /></span>
+            {:else if s.state === 'done'}
               <span class="inline-flex {armed ? 'pop' : ''}"><CheckOutline class="h-4 w-4" strokeWidth="3" aria-hidden="true" /></span>
             {:else if s.state === 'failed'}
               <span class="inline-flex {armed ? 'pop' : ''}"><CloseOutline class="h-4 w-4" strokeWidth="3" aria-hidden="true" /></span>

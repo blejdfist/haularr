@@ -11,7 +11,7 @@
 
   const fill: Record<Step['state'], string> = {
     done: 'var(--color-green-600)',
-    skipped: 'var(--color-green-600)',
+    skipped: 'var(--color-gray-500)',
     active: 'var(--color-blue-600)',
     queued: 'var(--color-gray-500)',
     waiting: 'var(--color-amber-600)',
@@ -103,7 +103,8 @@
       const p = Math.min(100, Math.max(0, s.progress));
       return { kind: 'metered', x: p ? `${p - 100}%` : 'calc(-100% - 2px)' };
     }
-    if (s.state === 'done' || s.state === 'skipped') return { kind: 'finished', x: '0%' };
+    if (s.state === 'done') return { kind: 'finished', x: '0%' };
+    if (s.state === 'skipped') return { kind: 'finished skipped', x: '0%' };
     if (active) return { kind: 'full', x: '0%' };
     return { kind: '', x: '-100%' };
   }
@@ -181,6 +182,9 @@
   }
   .flow.finished {
     background-color: var(--color-green-600);
+  }
+  .flow.skipped {
+    background-color: var(--color-gray-500);
   }
   .flow.finished,
   .flow.full {
