@@ -294,13 +294,14 @@ async def restart_job(job_id: str, session: SessionDep):
     from sqlalchemy import delete, update
 
     from app.database.models import JobFile, StageRun
-    from app.services.jobs import initial_stage, start_download_run
+    from app.services.jobs import initial_stage, stage_after_download, start_download_run
 
     repo = JobRepository(session)
     job = await _get_job(repo, job_id)
     await _require_on_source(repo, job)
     item = await session.get(SourceItem, job.source_item_id)
-    job.stage = initial_stage(item) if item else JobStage.CHECK_LIBRARY
+    library_id = job.config_snapshot_json.get("library_instance_id")
+    job.stage = initial_stage(item, library_id) if item else stage_after_download(library_id)
     make_ready(job)
     job.attempts = 0
     job.ended_at = job.worker_token = job.lease_expires_at = None

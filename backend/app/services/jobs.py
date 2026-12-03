@@ -39,9 +39,16 @@ def item_complete(item: SourceItem) -> bool:
     )
 
 
-def initial_stage(item: SourceItem) -> JobStage:
+def stage_after_download(library_instance_id: str | None) -> JobStage:
+    """Without a library there is nothing to ask: the files just go to the tag's folder."""
+    return JobStage.CHECK_LIBRARY if library_instance_id else JobStage.TRANSFER
+
+
+def initial_stage(item: SourceItem, library_instance_id: str | None) -> JobStage:
     """The stage a new or restarted job starts at."""
-    return JobStage.CHECK_LIBRARY if item_complete(item) else JobStage.SOURCE_DOWNLOAD
+    if not item_complete(item):
+        return JobStage.SOURCE_DOWNLOAD
+    return stage_after_download(library_instance_id)
 
 
 def make_ready(job: Job) -> None:
@@ -94,7 +101,7 @@ async def create_job(
         "title": item.title,
         "approved": approved,
     }
-    stage = initial_stage(item)
+    stage = initial_stage(item, rule.library_instance_id)
     job_repo = JobRepository(session)
     job = await job_repo.create(
         source_item_id=item.id,
@@ -150,7 +157,7 @@ async def update_download(
     if item_complete(item):
         run.status = Stage.Status.SUCCEEDED
         run.ended_at = _utcnow()
-        job.stage = JobStage.CHECK_LIBRARY
+        job.stage = stage_after_download(job.config_snapshot_json.get("library_instance_id"))
         job.set_status(JobStatus.QUEUED)
         await JobRepository(session).add_event(
             job_id=job.id,

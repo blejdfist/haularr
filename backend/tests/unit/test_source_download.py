@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC
 
 import pytest
-from app.database.models import Job, SourceItem, StageRun
+from app.database.models import Job, LibraryInstance, SourceItem, StageRun
 from app.database.repositories import LabelRuleRepository, SourceRepository
 from app.database.session import get_session_factory
 from app.domain.models import JobStatus, Reason, RemoteFileDTO, SourceItemDTO, SourceStatus
@@ -71,6 +71,12 @@ async def seedbox(app, settings, monkeypatch):
             completed_directory="/c",
             automatic_processing=True,
         )
+        library = LibraryInstance(
+            name="L", adapter_type="sonarr", base_url="http://l", api_key_secret_ref="k"
+        )
+        session.add(library)
+        await session.flush()
+        rule.library_instance_id = library.id
         await session.commit()
         source_id, rule_id = src.id, rule.id
 
@@ -266,6 +272,19 @@ async def test_complete_item_on_manual_rule_waits_for_the_user(seedbox, settings
     await scan()
     [job] = await _jobs(settings)
     assert (job.stage, job.config_snapshot_json["approved"]) == ("check_library", False)
+
+
+async def test_complete_item_without_a_library_skips_the_library_check(seedbox, settings):
+    from app.database.models import SourceLabelRule
+
+    fake, scan, rule_id = seedbox
+    async with get_session_factory(settings)() as session:
+        (await session.get_one(SourceLabelRule, rule_id)).library_instance_id = None
+        await session.commit()
+    fake.items = [_dto(done=1000, status=SourceStatus.COMPLETED, complete=True)]
+    await scan()
+    [job] = await _jobs(settings)
+    assert (job.stage, job.status) == ("transfer", "queued")
 
 
 @pytest.mark.parametrize("action", ["retry", "resume"])

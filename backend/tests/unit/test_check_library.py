@@ -82,14 +82,21 @@ async def test_check_library_unreachable_retries(app, settings, verdict):
     assert job.next_run_at is not None
 
 
-async def test_check_library_manual_rule_waits_for_approval(app, settings, verdict):
+async def test_check_library_ignores_the_manual_rule(app, settings, verdict):
     job = await _run(settings, await _gated_job(settings, automatic=False))
-    assert (job.status, job.reason) == ("blocked", "approval")
-
-
-async def test_check_library_approved_job_continues(app, settings, verdict):
-    job = await _run(settings, await _gated_job(settings, automatic=False, approved=True))
     assert (job.status, job.stage) == ("queued", "transfer")
+
+
+async def test_transfer_waits_for_the_user_on_a_manual_rule(app, settings):
+    from app.jobs.scheduler import JobScheduler
+
+    job_id = await _gated_job(settings, automatic=False)
+    async with get_session_factory(settings)() as session:
+        (await session.get_one(Job, job_id)).stage = "transfer"
+        await session.commit()
+    await JobScheduler(settings)._run_job(job_id, "transfer", "tok")
+    job = await _get(settings, job_id)
+    assert (job.status, job.stage, job.reason) == ("blocked", "transfer", "approval")
 
 
 async def test_approve_requeues_waiting_job(auth_client, settings):

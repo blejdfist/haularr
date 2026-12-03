@@ -56,6 +56,8 @@ class TransferStage(Stage):
         return sum(f.size_bytes for f in self.manifest)
 
     async def run(self) -> StageResult:
+        if await self.waits_for_user():
+            return StageResult(Stage.Status.BLOCKED, Reason.APPROVAL, "Waiting for you to start it")
         transfer_id = self.job.config_snapshot_json.get("transfer_id")
         if not transfer_id:
             # Snapshot may predate the fetch config; resolve it live like discovery does
@@ -83,6 +85,16 @@ class TransferStage(Stage):
             if failure := await self.download(file):
                 return failure
         return StageResult(Stage.Status.SUCCEEDED)
+
+    async def waits_for_user(self) -> bool:
+        """The tag doesn't download on its own and nobody has started this job yet."""
+        if self.job.config_snapshot_json.get("approved"):
+            return False
+        async with get_session_factory(self.settings)() as session:
+            rule = (
+                await session.get(SourceLabelRule, self.job.rule_id) if self.job.rule_id else None
+            )
+        return bool(rule) and not rule.automatic_processing
 
     async def live_transfer_id(self) -> str | None:
         async with get_session_factory(self.settings)() as session:

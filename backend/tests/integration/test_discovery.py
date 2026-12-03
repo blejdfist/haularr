@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from app.database.models import Job
+from app.database.models import Job, LibraryInstance
 from app.database.repositories import (
     LabelRuleRepository,
     SourceItemRepository,
@@ -276,13 +276,19 @@ async def test_first_scan_auto_queues_missing_item(app, settings):
             onboarding_state=OnboardingState.PENDING,
         )
         label_repo = LabelRuleRepository(session)
-        await label_repo.create(
+        rule = await label_repo.create(
             source_id=source.id,
             label="tv",
             temporary_directory="/tmp",
             completed_directory="/tmp",
             automatic_processing=True,
         )
+        library = LibraryInstance(
+            name="Sonarr", adapter_type="sonarr", base_url="http://s", api_key_secret_ref="k"
+        )
+        session.add(library)
+        await session.flush()
+        rule.library_instance_id = library.id
         await session.commit()
         source_id = source.id
 
@@ -341,13 +347,19 @@ async def test_auto_queue_after_onboarding(app, settings):
             onboarding_state=OnboardingState.COMPLETED,  # Onboarding done
         )
         label_repo = LabelRuleRepository(session)
-        await label_repo.create(
+        rule = await label_repo.create(
             source_id=source.id,
             label="tv",
             temporary_directory="/tmp",
             completed_directory="/tmp",
             automatic_processing=True,
         )
+        library = LibraryInstance(
+            name="Sonarr", adapter_type="sonarr", base_url="http://s", api_key_secret_ref="k"
+        )
+        session.add(library)
+        await session.flush()
+        rule.library_instance_id = library.id
         await session.commit()
         source_id = source.id
 
@@ -694,13 +706,19 @@ async def test_discovery_gives_an_item_one_job_without_asking_the_library(app, s
             credential_ref="",
             onboarding_state=OnboardingState.COMPLETED,
         )
-        await LabelRuleRepository(session).create(
+        rule = await LabelRuleRepository(session).create(
             source_id=source.id,
             label="tv",
             temporary_directory="/tmp",
             completed_directory="/tmp",
             automatic_processing=True,
         )
+        library = LibraryInstance(
+            name="Sonarr", adapter_type="sonarr", base_url="http://s", api_key_secret_ref="k"
+        )
+        session.add(library)
+        await session.flush()
+        rule.library_instance_id = library.id
         await session.commit()
         source_id = source.id
 

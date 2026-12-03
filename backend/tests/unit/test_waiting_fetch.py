@@ -16,7 +16,11 @@ async def _job(settings, status="waiting", source_name="S", reason=None) -> tupl
             name=source_name, adapter_type="rtorrent", connection_config_json={}, credential_ref=""
         )
         rule = await LabelRuleRepository(session).create(
-            source_id=source.id, label="tv", temporary_directory="/t", completed_directory="/c"
+            source_id=source.id,
+            label="tv",
+            temporary_directory="/t",
+            completed_directory="/c",
+            automatic_processing=True,
         )
         item = SourceItem(
             source_id=source.id,
@@ -200,6 +204,7 @@ async def test_restart_runs_job_from_the_beginning(auth_client, settings):
     async with get_session_factory(settings)() as session:
         job = await session.get_one(Job, job_id)
         job.stage, job.attempts, job.download_bytes_done = "move", 3, 10
+        job.config_snapshot_json = {**job.config_snapshot_json, "library_instance_id": "lib"}
         session.add(JobFile(job_id=job_id, remote_relpath="a.mkv", size_bytes=10))
         await session.commit()
 

@@ -1,5 +1,4 @@
-"""Ask the library (fresh, no cached verdict) whether this release is wanted, then gate on
-the rule."""
+"""Ask the library (fresh, no cached verdict) whether this release is wanted."""
 
 from __future__ import annotations
 
@@ -28,7 +27,6 @@ class LibraryCheck:
     """The library's answer about one release."""
 
     eligibility: str
-    automatic: bool  # the rule processes without approval
     summary: dict[str, Any]
 
 
@@ -61,10 +59,9 @@ class CheckLibraryStage(Stage):
             eligibility = await classification.classify_item(
                 session, item, rule, library, get_or_create_master_key(self.settings.config_dir)
             )
-            automatic = rule.automatic_processing
             summary = await self.library_summary(session, item, library)
             await session.commit()
-        return LibraryCheck(eligibility, automatic, summary)
+        return LibraryCheck(eligibility, summary)
 
     async def library_summary(
         self, session: AsyncSession, item: SourceItem, library: LibraryInstance | None
@@ -134,6 +131,4 @@ class CheckLibraryStage(Stage):
                 return StageResult(
                     Stage.Status.NEEDS_ATTENTION, Reason.REJECTED, "Library needs review"
                 )
-        if not check.automatic and not self.job.config_snapshot_json.get("approved"):
-            return StageResult(Stage.Status.BLOCKED, Reason.APPROVAL, "Waiting for you to start it")
         return StageResult(Stage.Status.SUCCEEDED)
