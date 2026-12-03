@@ -1,7 +1,9 @@
-"""Retention — prune terminal jobs after configured N days.
+"""Retention — prune the jobs of items that left their source.
 
 Rules:
-- Delete terminal Jobs and their stage/file/event rows after completed_history_days
+- Jobs of items still on their source are never pruned
+- Delete terminal Jobs and their stage/file/event rows completed_history_days after their
+  item left its source
 - Keep Source Item inventory and Source Label configurations
 - Jobs needing attention are NOT silently purged under completed-job retention
 - Never delete Path B media by purging database history
@@ -22,6 +24,7 @@ from app.database.models import (
     JobEvent,
     JobFile,
     NotificationDelivery,
+    SourceItem,
     StageRun,
 )
 from app.settings import Settings
@@ -72,13 +75,16 @@ class RetentionJob:
         factory = get_session_factory(self.settings)
 
         async with factory() as session:
-            # Find prunable jobs: terminal, ended_at older than cutoff, NOT needing attention
+            # Find prunable jobs: terminal, NOT needing attention, item gone for long enough
             result = await session.execute(
-                select(Job).where(
+                select(Job)
+                .join(SourceItem, Job.source_item_id == SourceItem.id)
+                .where(
                     and_(
                         Job.status.in_(_PRUNABLE_STATUSES),
                         Job.ended_at.is_not(None),
-                        Job.ended_at <= cutoff,
+                        SourceItem.removed_at.is_not(None),
+                        SourceItem.removed_at <= cutoff,
                     )
                 )
             )
@@ -94,7 +100,7 @@ class RetentionJob:
             await session.commit()
 
             logger.info(
-                "Retention pruned %d jobs (older than %d days): %s",
+                "Retention pruned %d jobs (item gone for %d days): %s",
                 counts["jobs"],
                 self.settings.completed_history_days,
                 {k: v for k, v in counts.items() if k != "jobs"},

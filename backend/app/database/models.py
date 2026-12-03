@@ -218,6 +218,8 @@ class SourceItem(Base):
         String(36), ForeignKey("source_label_rules.id"), nullable=True
     )
     ignored_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # When the item left its source; its jobs stay as history until retention prunes them.
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     infohash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     remote_metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
 

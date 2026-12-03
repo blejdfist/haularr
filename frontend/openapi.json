@@ -3072,6 +3072,10 @@
             "type": "boolean",
             "title": "Downloading"
           },
+          "source_removed": {
+            "type": "boolean",
+            "title": "Source Removed"
+          },
           "attempts": {
             "type": "integer",
             "title": "Attempts"
@@ -3232,6 +3236,7 @@
           "status",
           "stage",
           "downloading",
+          "source_removed",
           "attempts",
           "priority",
           "config_snapshot",
@@ -3403,6 +3408,10 @@
             "type": "boolean",
             "title": "Downloading"
           },
+          "source_removed": {
+            "type": "boolean",
+            "title": "Source Removed"
+          },
           "attempts": {
             "type": "integer",
             "title": "Attempts"
@@ -3542,6 +3551,7 @@
           "status",
           "stage",
           "downloading",
+          "source_removed",
           "attempts",
           "priority",
           "config_snapshot",

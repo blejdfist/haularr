@@ -111,6 +111,8 @@
   }
 
   const group = $derived(job ? groupOf(job.status) : null);
+  // The item left its source: every action that needs its files would fail.
+  const gone = $derived(!!job?.source_removed);
   // The job finished while the drawer was open: its done mark draws in, as on the dashboard.
   let landed = $state(false);
   let lastStatus: string | null = null;
@@ -279,23 +281,26 @@
       <StepTrack {steps} bind:selected detail={phaseCard} />
 
       <div class="flex flex-wrap items-center gap-2">
-        {#if group === 'failed'}
+        {#if gone}
+          <p class="text-sm text-gray-500 dark:text-gray-400">Gone from its source, so there is nothing left to retry.</p>
+        {/if}
+        {#if group === 'failed' && !gone}
           <Button size="xs" disabled={busy} onclick={() => act((job_id) => sdk.jobs.retry({ job_id }))}>Retry</Button>
           <Button size="xs" color="alternative" disabled={busy} onclick={() => act((job_id) => sdk.jobs.retryImport({ job_id }))}>Retry import</Button>
         {/if}
-        {#if job.status === 'blocked' && job.reason === 'approval'}
+        {#if job.status === 'blocked' && job.reason === 'approval' && !gone}
           <Button size="xs" disabled={busy} onclick={() => act((job_id) => sdk.jobs.approve({ job_id }))}>Start</Button>
         {/if}
-        {#if ['source_download', 'check_library'].includes(job.stage) && !['waiting', 'running', 'cancelled'].includes(job.status) && !job.config_snapshot?.skip_library}
+        {#if !gone && ['source_download', 'check_library'].includes(job.stage) && !['waiting', 'running', 'cancelled'].includes(job.status) && !job.config_snapshot?.skip_library}
           <Button
             size="xs"
             color="alternative"
             disabled={busy}
             title="Process it without asking the library first, e.g. a pack of several movies. At import the library matches each file on its own."
-            onclick={() => act((job_id) => sdk.jobs.skipLibrary({ job_id }))}>Skip library check</Button
+            onclick={() => act((job_id) => sdk.jobs.skipLibrary({ job_id }))}>{job.status === 'skipped' ? 'Fetch anyway' : 'Skip library check'}</Button
           >
         {/if}
-        {#if !['waiting', 'running', 'queued'].includes(job.status) && !job.downloading}
+        {#if !gone && !['waiting', 'running', 'queued'].includes(job.status) && !job.downloading}
           <Button
             size="xs"
             color="alternative"
@@ -307,7 +312,7 @@
         {#if ['waiting', 'running', 'queued'].includes(job.status)}
           <Button size="xs" color="alternative" disabled={busy} onclick={() => act((job_id) => sdk.jobs.pause({ job_id }))}>Pause</Button>
         {/if}
-        {#if job.status === 'paused'}
+        {#if job.status === 'paused' && !gone}
           <Button size="xs" disabled={busy} onclick={() => act((job_id) => sdk.jobs.resume({ job_id }))}>Resume</Button>
         {/if}
         {#if group === 'active'}

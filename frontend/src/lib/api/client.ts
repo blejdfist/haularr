@@ -62,14 +62,6 @@ client.interceptors.error.use((body, response, request) => {
 
 export const sdk = new Sdk();
 
-/** Why a tagged item got no job; the Skipped tab lists these. */
-export const SKIPPED_REASONS: Record<string, string> = {
-  already_available: 'Already in library',
-  not_registered: 'Not in library',
-  needs_review: 'Library needs review',
-  waiting_library: 'Library unreachable',
-};
-
 /** Not the generated call: a degraded backend answers 503 with the same body, which the UI shows. */
 export async function health(): Promise<HealthResponse> {
   const response = await fetch(`${API_BASE}/health`);

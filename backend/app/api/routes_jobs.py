@@ -33,6 +33,7 @@ class JobResponse(BaseModel):
     status: JobStatus
     stage: JobStage
     downloading: bool
+    source_removed: bool
     attempts: int
     priority: int
     config_snapshot: dict[str, Any]
@@ -139,23 +140,20 @@ async def list_jobs(
         limit=limit,
         sort=sort,
     )
-    titles = dict(
-        (
-            await session.execute(
-                select(SourceItem.id, SourceItem.title).where(
-                    SourceItem.id.in_([j.source_item_id for j in jobs])
-                )
-            )
-        ).all()
-    )
+    items = {
+        i.id: i
+        for i in await session.scalars(
+            select(SourceItem).where(SourceItem.id.in_([j.source_item_id for j in jobs]))
+        )
+    }
     libs = dict((await session.execute(select(LibraryInstance.id, LibraryInstance.name))).all())
     sources = await _source_names(session)
     tags = dict((await session.execute(select(SourceLabelRule.id, SourceLabelRule.label))).all())
     return {
         "items": [
             {
-                **_job_to_dict(j),
-                "title": titles.get(j.source_item_id),
+                **_job_to_dict(j, items.get(j.source_item_id)),
+                "title": items[j.source_item_id].title if j.source_item_id in items else None,
                 "source_name": _source_name(j, sources),
                 "label": tags.get(j.rule_id),
                 "library_name": libs.get(j.config_snapshot_json.get("library_instance_id")),
@@ -175,7 +173,7 @@ async def get_job(job_id: str, session: SessionDep):
     obj = await repo.get(job_id)
     if not obj:
         raise HTTPException(status_code=404, detail="Job not found")
-    result = _job_to_dict(obj)
+    result = _job_to_dict(obj, await session.get(SourceItem, obj.source_item_id))
     library_id = (obj.config_snapshot_json or {}).get("library_instance_id")
     library = await session.get(LibraryInstance, library_id) if library_id else None
     result["library_name"] = library.name if library else None
@@ -229,6 +227,13 @@ async def _get_job(repo: JobRepository, job_id: str) -> Job:
     return job
 
 
+async def _require_on_source(repo: JobRepository, job: Job) -> None:
+    """409 once the job's item has left its source: its files can't be fetched any more."""
+    item = await repo.session.get(SourceItem, job.source_item_id)
+    if item and item.removed_at:
+        raise HTTPException(status_code=409, detail="The item is gone from its source")
+
+
 @router.post("/jobs/{job_id}/pause", operation_id="jobs.pause", response_model=JobActionResponse)
 async def pause_job(job_id: str, session: SessionDep):
     """Pause a job; the scheduler skips it until resumed."""
@@ -247,6 +252,7 @@ async def resume_job(job_id: str, session: SessionDep):
     """Resume a paused job."""
     repo = JobRepository(session)
     job = await _get_job(repo, job_id)
+    await _require_on_source(repo, job)
     make_ready(job)
     await repo.add_event(
         job_id=job_id, severity="info", kind="job.resumed", message="Job resumed by user"
@@ -260,6 +266,7 @@ async def retry_job(job_id: str, session: SessionDep):
     """Retry a failed job from its current stage, resetting its attempt count."""
     repo = JobRepository(session)
     job = await _get_job(repo, job_id)
+    await _require_on_source(repo, job)
     make_ready(job)
     job.attempts = 0
     await repo.add_event(
@@ -281,6 +288,7 @@ async def restart_job(job_id: str, session: SessionDep):
 
     repo = JobRepository(session)
     job = await _get_job(repo, job_id)
+    await _require_on_source(repo, job)
     item = await session.get(SourceItem, job.source_item_id)
     job.stage = initial_stage(item) if item else JobStage.CHECK_LIBRARY
     make_ready(job)
@@ -319,6 +327,7 @@ async def approve_job(job_id: str, session: SessionDep):
     """Start a job whose tag rule doesn't process automatically; 409 unless it is waiting for that."""
     repo = JobRepository(session)
     job = await _get_job(repo, job_id)
+    await _require_on_source(repo, job)
     if (job.status, job.reason) != (JobStatus.BLOCKED, Reason.APPROVAL):
         raise HTTPException(
             status_code=409, detail=f"Job is {job.status}, not waiting for approval"
@@ -341,6 +350,7 @@ async def skip_library_check(job_id: str, session: SessionDep):
     way also counts as approval. Allowed until the job is past the library check."""
     repo = JobRepository(session)
     job = await _get_job(repo, job_id)
+    await _require_on_source(repo, job)
     if job.stage not in (JobStage.SOURCE_DOWNLOAD, JobStage.CHECK_LIBRARY) or job.status in (
         JobStatus.WAITING,
         JobStatus.RUNNING,
@@ -389,6 +399,7 @@ async def retry_import(job_id: str, session: SessionDep):
     """Run the library import again (from the inspect/import stage)."""
     repo = JobRepository(session)
     job = await _get_job(repo, job_id)
+    await _require_on_source(repo, job)
     job.stage = JobStage.INSPECT_IMPORT
     job.set_status(JobStatus.QUEUED)
     await repo.add_event(
@@ -411,7 +422,7 @@ def _source_name(job: Any, names: dict[str, str]) -> str | None:
     return names.get(snapshot.get("source_id")) or snapshot.get("source_name")
 
 
-def _job_to_dict(obj: Any) -> dict:
+def _job_to_dict(obj: Any, item: SourceItem | None) -> dict:
     return {
         "id": obj.id,
         "source_item_id": obj.source_item_id,
@@ -419,6 +430,7 @@ def _job_to_dict(obj: Any) -> dict:
         "status": obj.status,
         "stage": obj.stage,
         "downloading": obj.downloading,
+        "source_removed": bool(item and item.removed_at),
         "attempts": obj.attempts,
         "priority": obj.priority,
         "config_snapshot": obj.config_snapshot_json,

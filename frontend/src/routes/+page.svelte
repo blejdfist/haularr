@@ -2,9 +2,9 @@
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { base } from '$app/paths';
-  import { Button, Alert } from 'flowbite-svelte';
+  import { Alert } from 'flowbite-svelte';
   import { SearchOutline } from 'flowbite-svelte-icons';
-  import { sdk, SKIPPED_REASONS } from '$lib/api/client';
+  import { sdk } from '$lib/api/client';
   import type { DashboardResponse, JobResponse } from '$lib/api/gen';
   import { STATUS_GROUPS, jobIcon, ago, groupCount as sum } from '$lib/status';
   import { subscribe, coalesce } from '$lib/live';
@@ -33,9 +33,6 @@
   });
 
   let jobs = $state<JobResponse[]>([]);
-  let skipped = $state<any[]>([]);
-  let skippedJobs = $state<JobResponse[]>([]);
-  let skippedTotal = $state<number>();
   let dash = $state<DashboardResponse | null>(null);
   let error = $state('');
   let search = $state('');
@@ -51,13 +48,12 @@
   let loaded = $state(false);
 
   const by: Record<string, number> = $derived(dash?.jobs?.by_status ?? {});
-  // Tab counts. Skipped lists source items without a job plus skipped jobs.
-  const counts: Partial<Record<Filter, number>> = $derived({
+  const counts: Record<Filter, number> = $derived({
     all: Object.values(by).reduce((n, c) => n + c, 0),
     active: sum(by, 'active'),
     failed: sum(by, 'failed'),
     done: sum(by, 'done'),
-    skipped: skippedTotal == null ? undefined : skippedTotal + (by.skipped ?? 0),
+    skipped: sum(by, 'skipped'),
   });
   const pill = (f: Filter, n: number) =>
     f === 'failed' && n
@@ -78,8 +74,6 @@
   );
   const q = $derived(search.trim().toLowerCase());
   const shownJobs = $derived(jobs.filter((j) => !q || (j.title ?? '').toLowerCase().includes(q)));
-  const shownSkippedJobs = $derived(skippedJobs.filter((j) => !q || (j.title ?? '').toLowerCase().includes(q)));
-  const shownSkipped = $derived(skipped.filter((i) => !q || (i.title ?? '').toLowerCase().includes(q)));
 
   // Last status|stage|reason seen per job: a change there (or a job we have not seen) means the list,
   // its order or the stat cards may change, so refetch. Progress alone is patched in place.
@@ -89,24 +83,13 @@
   async function load() {
     const f = filter;
     try {
-      const [d, s, list, sj] = await Promise.all([
+      const [d, list] = await Promise.all([
         sdk.dashboard.get(),
-        sdk.sourceItems.list({
-          eligibility: Object.keys(SKIPPED_REASONS).join(','),
-          has_job: false,
-          limit: f === 'skipped' ? 100 : 1,
-        }),
-        f === 'skipped' ? null : sdk.jobs.list({ limit: 100, ...(f !== 'all' && { status: STATUS_GROUPS[f].join(',') }) }),
-        f === 'skipped' ? sdk.jobs.list({ limit: 100, status: 'skipped' }) : null,
+        sdk.jobs.list({ limit: 100, ...(f !== 'all' && { status: STATUS_GROUPS[f].join(',') }) }),
       ]);
       if (f !== filter) return; // filter changed while loading
       dash = d;
-      skippedTotal = s.total;
-      if (list) jobs = list.items;
-      else {
-        skipped = s.items;
-        skippedJobs = sj?.items ?? [];
-      }
+      jobs = list.items;
       for (const j of jobs) seen.set(j.id, key(j));
       error = '';
     } catch (e: any) {
@@ -119,8 +102,6 @@
   $effect(() => {
     filter;
     jobs = [];
-    skipped = [];
-    skippedJobs = [];
     loaded = false;
     load();
   });
@@ -154,25 +135,6 @@
   function openJob(id: string) {
     drawerJob = id;
     drawerOpen = true;
-  }
-
-  // The seedbox download is done: skipping the library check carries the job on to the transfer.
-  async function fetchSkippedJob(id: string) {
-    try {
-      await sdk.jobs.skipLibrary({ job_id: id });
-      await load();
-    } catch (e: any) {
-      error = e.message;
-    }
-  }
-
-  async function fetchAnyway(id: string) {
-    try {
-      await sdk.sourceItems.queue({ item_id: id, queueRequest: { force_transfer: true } });
-      await load();
-    } catch (e: any) {
-      error = e.message;
-    }
   }
 </script>
 
@@ -246,129 +208,80 @@
 
   {#if error}<Alert color="red">{error}</Alert>{/if}
 
-  {#if filter === 'skipped'}
-    <table class="w-full text-left text-sm">
-      <thead class="hidden sm:table-header-group">
-        <tr class={HEAD_ROW}>
-          <th scope="col" class="{TH} pl-11">Title</th>
-          <th scope="col" class={TH}>Source</th>
-          <th scope="col" class={TH}>Reason</th>
-          <th scope="col" class="{TH} pr-3"><span class="sr-only">Action</span></th>
-        </tr>
-      </thead>
-      <tbody class="divide-y divide-gray-200 dark:divide-gray-800">
-        {#each shownSkippedJobs as j (j.id)}
-          <tr
-            class="cursor-pointer transition-colors duration-150 hover:bg-gray-100 dark:hover:bg-gray-800/50 focus-visible:bg-gray-100 dark:focus-visible:bg-gray-800/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-500"
-            tabindex="0"
-            onclick={() => openJob(j.id)}
-            onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), openJob(j.id))}
-          >
-            <td class="w-full max-w-0 min-w-32 py-3.5 pr-4 pl-3 font-medium text-gray-900 dark:text-gray-100">
-              <div class="flex items-center gap-3">
-                <StatusIcon kind="skipped" />
-                <div class="min-w-0 flex-1 truncate" title={j.title ?? ''}>{j.title ?? '—'}</div>
-              </div>
-            </td>
-            <td class="hidden px-4 py-3.5 whitespace-nowrap text-gray-500 dark:text-gray-400 sm:table-cell">{sourceTag(j.source_name, j.label)}</td>
-            <td class="hidden px-4 py-3.5 whitespace-nowrap text-gray-500 dark:text-gray-400 sm:table-cell">{reasonFor(j) ?? 'Skipped'}</td>
-            <td class="py-3.5 pr-3 pl-4 text-right"><Button size="xs" color="alternative" class="h-7 py-0 whitespace-nowrap" onclick={(e: MouseEvent) => (e.stopPropagation(), fetchSkippedJob(j.id))}>Fetch anyway</Button></td>
-          </tr>
-        {/each}
-        {#each shownSkipped as i (i.id)}
-          <tr class="transition-colors duration-150 hover:bg-gray-100 dark:hover:bg-gray-800/50">
-            <td class="w-full max-w-0 min-w-32 py-3.5 pr-4 pl-3 font-medium text-gray-900 dark:text-gray-100">
-              <div class="flex items-center gap-3">
-                <StatusIcon kind="skipped" />
-                <div class="min-w-0 flex-1 truncate" title={i.title ?? ''}>{i.title ?? '—'}</div>
-              </div>
-            </td>
-            <td class="hidden px-4 py-3.5 whitespace-nowrap text-gray-500 dark:text-gray-400 sm:table-cell">{sourceTag(i.source_name, i.label)}</td>
-            <td class="hidden px-4 py-3.5 whitespace-nowrap text-gray-500 dark:text-gray-400 sm:table-cell">{SKIPPED_REASONS[i.last_eligibility] ?? i.last_eligibility}</td>
-            <td class="py-3.5 pr-3 pl-4 text-right"><Button size="xs" color="alternative" class="h-7 py-0 whitespace-nowrap" onclick={() => fetchAnyway(i.id)}>Fetch anyway</Button></td>
-          </tr>
-        {/each}
-      </tbody>
-    </table>
-    {#if loaded && !shownSkipped.length && !shownSkippedJobs.length}
-      <p class="py-10 text-center text-gray-600 dark:text-gray-300">{q ? `Nothing skipped matches “${search.trim()}”` : EMPTY.skipped}</p>
-    {/if}
-  {:else}
-    <table class="w-full text-left text-sm">
-      <thead class="hidden sm:table-header-group">
-        <tr class={HEAD_ROW}>
-          <!-- pl-11: the label lines up with the titles, past the status icon -->
-          <th scope="col" class="{TH} pl-11">Title</th>
-          <th scope="col" class="{TH} hidden md:table-cell">Source</th>
-          <th scope="col" class={TH}>Status</th>
-          <th scope="col" class="{TH} pr-3 text-right">When</th>
-        </tr>
-      </thead>
-      <tbody class="divide-y divide-gray-200 dark:divide-gray-800">
-        {#each shownJobs as j (j.id)}
-          {@const reason = reasonFor(j)}
-          {@const kind = jobIcon(j)}
-          {@const problem = kind === 'warning' || kind === 'failed' ? (detailFor(j) ?? reason) : undefined}
-          <tr
-            class="cursor-pointer transition-colors duration-150 hover:bg-gray-100 dark:hover:bg-gray-800/50 focus-visible:bg-gray-100 dark:focus-visible:bg-gray-800/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-500 {arrived[j.id] ? 'arrived' : ''}"
-            tabindex="0"
-            onclick={() => openJob(j.id)}
-            onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), openJob(j.id))}
-          >
-            <!-- max-w-0 + w-full: the title takes the spare width and truncates instead of widening the table. -->
-            <td class="w-full max-w-0 min-w-32 py-3.5 pr-4 pl-3">
-              <!-- icon shares the title's flex row so it sits on the title line, not the middle of the whole cell -->
-              <div class="flex items-start gap-3">
-                <StatusIcon {kind} tip={problem} draw={!!arrived[j.id]} />
-                <div class="min-w-0 flex-1">
-                  <div class="truncate font-medium text-gray-900 dark:text-gray-100" title={j.title ?? ''}>{j.title ?? '—'}</div>
-                  <!-- Only trouble earns a second line; everything else about the job is in the drawer. -->
-                  {#if problem}
-                    <div
-                      class="mt-0.5 truncate text-xs font-normal {kind === 'failed' ? 'text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400'}"
-                      title={problem}
-                    >
-                      {problem}
-                    </div>
-                  {/if}
-                  <!-- Phones: the track is too wide for its own column, so it sits under the title. -->
-                  <div class="mt-2 sm:hidden">{@render steps(j)}</div>
-                </div>
-              </div>
-            </td>
-            <td class="hidden px-4 py-3.5 whitespace-nowrap text-gray-500 dark:text-gray-400 md:table-cell">{sourceTag(j.source_name, j.label)}</td>
-            <td class="hidden px-4 py-3.5 sm:table-cell">{@render steps(j)}</td>
-            <td class="hidden py-3.5 pr-3 pl-4 text-right whitespace-nowrap text-gray-500 dark:text-gray-400 tabular-nums sm:table-cell">{ago(j.created_at)}</td>
-          </tr>
-        {:else}
-          {#if !loaded}
-            {#each [0, 1, 2] as _}
-              <tr>
-                <td class="py-3.5 pr-4 pl-3">
-                  <div class="flex items-center gap-3">
-                    <div class="h-5 w-5 shrink-0 animate-pulse rounded-full bg-gray-200 dark:bg-gray-800"></div>
-                    <div class="h-3.5 w-2/3 animate-pulse rounded bg-gray-200 dark:bg-gray-800"></div>
+  <table class="w-full text-left text-sm">
+    <thead class="hidden sm:table-header-group">
+      <tr class={HEAD_ROW}>
+        <!-- pl-11: the label lines up with the titles, past the status icon -->
+        <th scope="col" class="{TH} pl-11">Title</th>
+        <th scope="col" class="{TH} hidden md:table-cell">Source</th>
+        <th scope="col" class={TH}>Status</th>
+        <th scope="col" class="{TH} pr-3 text-right">When</th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-gray-200 dark:divide-gray-800">
+      {#each shownJobs as j (j.id)}
+        {@const reason = reasonFor(j)}
+        {@const kind = jobIcon(j)}
+        {@const problem = kind === 'warning' || kind === 'failed' || j.status === 'skipped' ? (detailFor(j) ?? reason) : undefined}
+        <tr
+          class="cursor-pointer transition-colors duration-150 hover:bg-gray-100 dark:hover:bg-gray-800/50 focus-visible:bg-gray-100 dark:focus-visible:bg-gray-800/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-500 {arrived[j.id] ? 'arrived' : ''}"
+          tabindex="0"
+          onclick={() => openJob(j.id)}
+          onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), openJob(j.id))}
+        >
+          <!-- max-w-0 + w-full: the title takes the spare width and truncates instead of widening the table. -->
+          <td class="w-full max-w-0 min-w-32 py-3.5 pr-4 pl-3">
+            <!-- icon shares the title's flex row so it sits on the title line, not the middle of the whole cell -->
+            <div class="flex items-start gap-3">
+              <StatusIcon {kind} tip={problem} draw={!!arrived[j.id]} />
+              <div class="min-w-0 flex-1">
+                <div class="truncate font-medium text-gray-900 dark:text-gray-100" title={j.title ?? ''}>{j.title ?? '—'}</div>
+                <!-- Only trouble earns a second line; everything else about the job is in the drawer. -->
+                {#if problem}
+                  <div
+                    class="mt-0.5 truncate text-xs font-normal {kind === 'failed' ? 'text-red-600 dark:text-red-400' : j.status === 'skipped' ? 'text-gray-500 dark:text-gray-400' : 'text-amber-600 dark:text-amber-400'}"
+                    title={problem}
+                  >
+                    {problem}
                   </div>
-                </td>
-                <td class="hidden px-4 py-3.5 md:table-cell"><div class="h-3 w-16 animate-pulse rounded bg-gray-200 dark:bg-gray-800"></div></td>
-                <td class="hidden px-4 py-3.5 sm:table-cell"><div class="h-2.5 w-62 animate-pulse rounded-full bg-gray-200 dark:bg-gray-800"></div></td>
-                <td class="hidden py-3.5 pr-3 pl-4 sm:table-cell"><div class="ml-auto h-3 w-12 animate-pulse rounded bg-gray-200 dark:bg-gray-800"></div></td>
-              </tr>
-            {/each}
-          {/if}
-        {/each}
-      </tbody>
-    </table>
-    {#if loaded && !shownJobs.length}
-      <div class="py-10 text-center">
-        <p class="text-gray-600 dark:text-gray-300">{q ? `No transfers match “${search.trim()}”` : EMPTY[filter]}</p>
-        {#if !q && filter === 'all' && !sources.length}
-          <p class="mt-1 text-sm text-gray-500">
-            Transfers show up here once a <a href="{base}/sources/" class="text-primary-400 underline-offset-2 hover:underline">source</a> finds something to fetch.
-          </p>
+                {/if}
+                <!-- Phones: the track is too wide for its own column, so it sits under the title. -->
+                <div class="mt-2 sm:hidden">{@render steps(j)}</div>
+              </div>
+            </div>
+          </td>
+          <td class="hidden px-4 py-3.5 whitespace-nowrap text-gray-500 dark:text-gray-400 md:table-cell">{sourceTag(j.source_name, j.label)}</td>
+          <td class="hidden px-4 py-3.5 sm:table-cell">{@render steps(j)}</td>
+          <td class="hidden py-3.5 pr-3 pl-4 text-right whitespace-nowrap text-gray-500 dark:text-gray-400 tabular-nums sm:table-cell">{ago(j.created_at)}</td>
+        </tr>
+      {:else}
+        {#if !loaded}
+          {#each [0, 1, 2] as _}
+            <tr>
+              <td class="py-3.5 pr-4 pl-3">
+                <div class="flex items-center gap-3">
+                  <div class="h-5 w-5 shrink-0 animate-pulse rounded-full bg-gray-200 dark:bg-gray-800"></div>
+                  <div class="h-3.5 w-2/3 animate-pulse rounded bg-gray-200 dark:bg-gray-800"></div>
+                </div>
+              </td>
+              <td class="hidden px-4 py-3.5 md:table-cell"><div class="h-3 w-16 animate-pulse rounded bg-gray-200 dark:bg-gray-800"></div></td>
+              <td class="hidden px-4 py-3.5 sm:table-cell"><div class="h-2.5 w-62 animate-pulse rounded-full bg-gray-200 dark:bg-gray-800"></div></td>
+              <td class="hidden py-3.5 pr-3 pl-4 sm:table-cell"><div class="ml-auto h-3 w-12 animate-pulse rounded bg-gray-200 dark:bg-gray-800"></div></td>
+            </tr>
+          {/each}
         {/if}
-      </div>
-    {/if}
+      {/each}
+    </tbody>
+  </table>
+  {#if loaded && !shownJobs.length}
+    <div class="py-10 text-center">
+      <p class="text-gray-600 dark:text-gray-300">{q ? `No transfers match “${search.trim()}”` : EMPTY[filter]}</p>
+      {#if !q && filter === 'all' && !sources.length}
+        <p class="mt-1 text-sm text-gray-500">
+          Transfers show up here once a <a href="{base}/sources/" class="text-primary-400 underline-offset-2 hover:underline">source</a> finds something to fetch.
+        </p>
+      {/if}
+    </div>
   {/if}
 </div>
 

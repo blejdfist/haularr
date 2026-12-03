@@ -22,8 +22,8 @@ from sqlalchemy import select
 
 
 @pytest.mark.asyncio
-async def test_retention_prunes_old_completed_jobs(app, settings):
-    """Completed jobs older than retention_days are pruned."""
+async def test_retention_prunes_jobs_of_items_gone_for_long(app, settings):
+    """A finished job is pruned once its item has been gone for the history days."""
     from app.database.session import get_session_factory
 
     factory = get_session_factory(settings)
@@ -51,6 +51,7 @@ async def test_retention_prunes_old_completed_jobs(app, settings):
             title="Test.Show",
             labels_json=["tv"],
             source_status="completed",
+            removed_at=datetime.now(UTC) - timedelta(days=30),
         )
 
         job_repo = JobRepository(session)
@@ -302,3 +303,35 @@ async def test_retention_preserves_source_items(app, settings):
 
         result = await session.execute(select(SourceItem).where(SourceItem.id == item_id))
         assert result.scalar_one_or_none() is not None
+
+
+@pytest.mark.asyncio
+async def test_retention_keeps_jobs_of_items_still_on_their_source(app, settings):
+    from app.database.session import get_session_factory
+
+    factory = get_session_factory(settings)
+    async with factory() as session:
+        source = await SourceRepository(session).create(
+            name="Test", adapter_type="rtorrent", connection_config_json={}, credential_ref=""
+        )
+        rule = await LabelRuleRepository(session).create(
+            source_id=source.id, label="tv", temporary_directory="/tmp", completed_directory="/tmp"
+        )
+        item, _ = await SourceItemRepository(session).upsert(
+            source_id=source.id,
+            remote_id="hash1",
+            title="Test.Show",
+            labels_json=["tv"],
+            source_status="completed",
+        )
+        await JobRepository(session).create(
+            source_item_id=item.id,
+            rule_id=rule.id,
+            config_snapshot_json={},
+            status=JobStatus.COMPLETED,
+            stage=JobStage.CLEANUP,
+            ended_at=datetime.now(UTC) - timedelta(days=365),
+        )
+        await session.commit()
+
+    assert (await RetentionJob(settings).run_once())["jobs"] == 0

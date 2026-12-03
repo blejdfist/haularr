@@ -679,8 +679,8 @@ async def test_cancelled_job_not_requeued_on_rescan(app, settings):
 
 
 @pytest.mark.asyncio
-async def test_rescan_skips_classification_once_item_has_job(app, settings):
-    """An item owned by a job must not hit the library again on every scan."""
+async def test_discovery_gives_an_item_one_job_without_asking_the_library(app, settings):
+    """The library is asked by the job's check_library stage, not by discovery."""
     from app.database.session import get_session_factory
     from app.services import classification
     from app.services.discovery import DiscoveryService
@@ -713,71 +713,19 @@ async def test_rescan_skips_classification_once_item_has_job(app, settings):
             total_bytes=1000,
         )
     ]
-    real = classification.classify_item
-    spy = AsyncMock(side_effect=real)
+    spy = AsyncMock()
     with (
         patch("app.adapters.sources.create_source_adapter") as mock_sa,
         patch.object(classification, "classify_item", spy),
     ):
         mock_adapter = AsyncMock()
-        mock_adapter.test_connection = AsyncMock(return_value={"ok": True})
         mock_adapter.list_items = AsyncMock(return_value=fake_items)
         mock_sa.return_value = mock_adapter
         svc = DiscoveryService(settings, b"\x00" * 32)
         assert (await svc.run_discovery_for_source(source_id))["queued"] == 1
-        await svc.run_discovery_for_source(source_id)
-        assert spy.await_count == 1
+        assert (await svc.run_discovery_for_source(source_id))["queued"] == 0
+        spy.assert_not_awaited()
 
-
-@pytest.mark.asyncio
-async def test_not_registered_is_rechecked_every_scan(app, settings):
-    """A series added to the library after the first check is picked up on the next scan."""
-    from app.database.session import get_session_factory
-    from app.services import classification
-    from app.services.discovery import DiscoveryService
-
-    factory = get_session_factory(settings)
     async with factory() as session:
-        source = await SourceRepository(session).create(
-            name="S",
-            adapter_type="rtorrent",
-            connection_config_json={"xmlrpc_url": "http://rt.example/RPC2"},
-            credential_ref="",
-            onboarding_state=OnboardingState.COMPLETED,
-        )
-        await LabelRuleRepository(session).create(
-            source_id=source.id,
-            label="tv",
-            temporary_directory="/tmp",
-            completed_directory="/tmp",
-            automatic_processing=True,
-        )
-        await session.commit()
-        source_id = source.id
-
-    async def not_registered(session, item, *a):
-        item.last_eligibility = EligibilityStatus.NOT_REGISTERED
-        return item.last_eligibility
-
-    spy = AsyncMock(side_effect=not_registered)
-    with (
-        patch("app.adapters.sources.create_source_adapter") as mock_sa,
-        patch.object(classification, "classify_item", spy),
-    ):
-        mock_adapter = AsyncMock()
-        mock_adapter.list_items = AsyncMock(
-            return_value=[
-                SourceItemDTO(
-                    remote_id="hash1",
-                    name="Test.Show.S01E01.1080p",
-                    labels=["tv"],
-                    status=SourceStatus.COMPLETED,
-                    total_bytes=1000,
-                )
-            ]
-        )
-        mock_sa.return_value = mock_adapter
-        svc = DiscoveryService(settings, b"\x00" * 32)
-        await svc.run_discovery_for_source(source_id)
-        await svc.run_discovery_for_source(source_id)
-        assert spy.await_count == 2
+        [job] = (await session.execute(select(Job))).scalars().all()
+        assert job.stage == "check_library"

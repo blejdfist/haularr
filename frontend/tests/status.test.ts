@@ -10,6 +10,7 @@ describe('status', () => {
     expect(groupOf('blocked')).toBe('active');
     expect(groupOf('needs_attention')).toBe('failed');
     expect(groupOf('cancelled')).toBe('done');
+    expect(groupOf('skipped')).toBe('skipped');
     expect(groupOf('bogus')).toBeNull();
   });
   it('maps every JobStatus to exactly one group', () => {

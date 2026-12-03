@@ -1,4 +1,4 @@
-"""Tagged torrents become jobs while they download; discovery tracks them until the seedbox is done."""
+"""Tagged items become jobs, tracked by discovery while the source downloads them."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import pytest
 from app.database.models import Job, SourceItem, StageRun
 from app.database.repositories import LabelRuleRepository, SourceRepository
 from app.database.session import get_session_factory
-from app.domain.models import RemoteFileDTO, SourceItemDTO, SourceStatus
+from app.domain.models import JobStatus, Reason, RemoteFileDTO, SourceItemDTO, SourceStatus
 from sqlalchemy import select
 
 KEY = b"k" * 32
@@ -170,17 +170,6 @@ async def test_paused_incomplete_torrent_stays_downloading(seedbox, settings):
     assert (job.stage, job.status) == ("source_download", "blocked")
 
 
-async def test_removed_torrent_needs_attention(seedbox, settings):
-    fake, scan, _ = seedbox
-    fake.items = [_dto()]
-    await scan()
-    fake.items = []
-    await scan()
-
-    [job] = await _jobs(settings)
-    assert (job.status, job.reason) == ("needs_attention", "source_removed")
-
-
 async def test_failed_scan_leaves_downloading_jobs_alone(seedbox, settings):
     fake, scan, _ = seedbox
     fake.items = [_dto()]
@@ -258,19 +247,6 @@ async def test_restart_incomplete_item_goes_back_to_downloading(seedbox, setting
     assert [r.stage for r in runs] == ["source_download"]
 
 
-async def test_complete_on_first_sight_keeps_classification_rule(seedbox, settings, monkeypatch):
-    from app.services import classification
-
-    async def available(session, item, rule, library, key):
-        return "already_available"
-
-    monkeypatch.setattr(classification, "classify_item", available)
-    fake, scan, _ = seedbox
-    fake.items = [_dto(done=1000, status=SourceStatus.COMPLETED, complete=True)]
-    await scan()
-    assert await _jobs(settings) == []
-
-
 async def test_complete_on_first_sight_queues_at_check_library(seedbox, settings):
     fake, scan, _ = seedbox
     fake.items = [_dto(done=1000, status=SourceStatus.COMPLETED, complete=True)]
@@ -279,7 +255,7 @@ async def test_complete_on_first_sight_queues_at_check_library(seedbox, settings
     assert (job.stage, job.status) == ("check_library", "queued")
 
 
-async def test_manual_queue_is_preapproved(seedbox, settings, auth_client):
+async def test_complete_item_on_manual_rule_waits_for_the_user(seedbox, settings):
     from app.database.models import SourceLabelRule
 
     fake, scan, rule_id = seedbox
@@ -288,14 +264,8 @@ async def test_manual_queue_is_preapproved(seedbox, settings, auth_client):
         await session.commit()
     fake.items = [_dto(done=1000, status=SourceStatus.COMPLETED, complete=True)]
     await scan()
-    assert await _jobs(settings) == []
-    async with get_session_factory(settings)() as session:
-        item_id = (await session.execute(select(SourceItem.id))).scalar_one()
-
-    r = await auth_client.post(f"/api/v1/source-items/{item_id}/queue", json={})
-    assert r.status_code == 200, r.text
     [job] = await _jobs(settings)
-    assert (job.stage, job.config_snapshot_json["approved"]) == ("check_library", True)
+    assert (job.stage, job.config_snapshot_json["approved"]) == ("check_library", False)
 
 
 @pytest.mark.parametrize("action", ["retry", "resume"])
@@ -306,11 +276,13 @@ async def test_retry_or_resume_during_download_goes_back_to_waiting(
     fake, scan, _ = seedbox
     fake.items = [_dto()]
     await scan()
-    fake.items = []
-    await scan()  # removed: needs_attention
-    [job] = await _jobs(settings)
-    if action == "resume":
-        assert (await auth_client.post(f"/api/v1/jobs/{job.id}/pause")).status_code == 200
+    async with get_session_factory(settings)() as session:
+        job = (await session.execute(select(Job))).scalar_one()
+        if action == "resume":
+            job.set_status(JobStatus.PAUSED)
+        else:
+            job.set_status(JobStatus.NEEDS_ATTENTION, Reason.ERROR, "boom")
+        await session.commit()
 
     r = await auth_client.post(f"/api/v1/jobs/{job.id}/{action}")
     assert r.status_code == 200
@@ -388,60 +360,24 @@ async def test_progress_scan_still_creates_downloading_jobs(seedbox, settings):
     assert job.stage == "source_download"
 
 
-@pytest.mark.parametrize(
-    "status,reason",
-    [
-        ("blocked", "not_in_library"),
-        ("blocked", "approval"),
-        ("queued", None),
-        ("blocked", "error"),
-    ],
-)
-async def test_removed_torrent_deletes_job_parked_before_transfer(
-    seedbox, settings, status, reason
-):
-    """Nothing was transferred yet, so a torrent deleted from the seedbox takes its job with it."""
+async def test_removed_item_is_flagged_and_its_job_left_alone(seedbox, settings):
     fake, scan, _ = seedbox
     fake.items = [_dto()]
     await scan()
-    async with get_session_factory(settings)() as session:
-        job = (await session.execute(select(Job))).scalar_one()
-        job.stage, job.status, job.reason = "check_library", status, reason
-        await session.commit()
-    fake.items = []
-    await scan()
-
-    assert await _jobs(settings) == []
-    async with get_session_factory(settings)() as session:
-        assert (await session.execute(select(SourceItem))).scalars().all() == []
-        assert (await session.execute(select(StageRun))).scalars().all() == []
-
-
-async def test_removed_torrent_leaves_running_or_later_jobs(seedbox, settings):
-    fake, scan, _ = seedbox
-    fake.items = [_dto()]
-    await scan()
-    async with get_session_factory(settings)() as session:
-        job = (await session.execute(select(Job))).scalar_one()
-        job.stage, job.status = "transfer", "queued"
-        await session.commit()
+    [before] = await _jobs(settings)
     fake.items = []
     await scan()
 
     [job] = await _jobs(settings)
-    assert (job.stage, job.status) == ("transfer", "queued")
+    assert (job.status, job.stage, job.reason) == (before.status, before.stage, before.reason)
+    async with get_session_factory(settings)() as session:
+        assert (await session.execute(select(SourceItem.removed_at))).scalar_one() is not None
 
 
-async def test_removed_item_without_job_is_dropped(seedbox, settings, monkeypatch):
-    from app.services import classification
-
-    async def available(*a, **k):
-        return "already_available"
-
-    monkeypatch.setattr(classification, "classify_item", available)
+async def test_removed_item_without_job_is_dropped(seedbox, settings):
     fake, scan, _ = seedbox
-    fake.items = [_dto(done=1000, status=SourceStatus.COMPLETED, complete=True)]
-    await scan()  # inventoried, skipped: no job
+    fake.items = [_dto(label="untagged")]
+    await scan()  # inventoried: no rule, so no job
     fake.items = []
     await scan()
     async with get_session_factory(settings)() as session:
@@ -466,20 +402,29 @@ async def test_removed_item_keeps_finished_job_history(seedbox, settings):
     assert job.status == "completed"
 
 
-async def test_job_skipped_by_earlier_build_is_cleaned_up(seedbox, settings):
-    from datetime import datetime
-
+async def test_item_back_on_its_source_is_no_longer_removed(seedbox, settings):
     fake, scan, _ = seedbox
     fake.items = [_dto()]
     await scan()
-    async with get_session_factory(settings)() as session:
-        job = (await session.execute(select(Job))).scalar_one()
-        job.stage, job.status, job.reason = "check_library", "skipped", "source_removed"
-        job.ended_at = datetime.now(UTC)
-        await session.commit()
     fake.items = []
     await scan()
-    assert await _jobs(settings) == []
+    fake.items = [_dto()]
+    await scan()
+    async with get_session_factory(settings)() as session:
+        assert (await session.execute(select(SourceItem.removed_at))).scalar_one() is None
+
+
+async def test_actions_on_a_job_gone_from_its_source_are_refused(seedbox, settings, auth_client):
+    fake, scan, _ = seedbox
+    fake.items = [_dto()]
+    await scan()
+    fake.items = []
+    await scan()
+    [job] = await _jobs(settings)
+    assert (await auth_client.get(f"/api/v1/jobs/{job.id}")).json()["source_removed"] is True
+    for action in ("retry", "restart", "resume", "approve", "skip-library", "retry-import"):
+        r = await auth_client.post(f"/api/v1/jobs/{job.id}/{action}")
+        assert r.status_code == 409, action
 
 
 async def test_scan_skips_connection_test(seedbox, settings, monkeypatch):

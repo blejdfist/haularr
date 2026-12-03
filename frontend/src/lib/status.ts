@@ -1,9 +1,10 @@
-export type StatusGroup = 'active' | 'failed' | 'done';
+export type StatusGroup = 'active' | 'failed' | 'done' | 'skipped';
 
 export const STATUS_GROUPS: Record<StatusGroup, string[]> = {
   active: ['queued', 'waiting', 'running', 'blocked', 'paused'],
   failed: ['needs_attention'],
-  done: ['completed', 'skipped', 'cancelled'],
+  done: ['completed', 'cancelled'],
+  skipped: ['skipped'],
 };
 
 /** Why a job is not simply getting on with it, by the backend's reason. */
