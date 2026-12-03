@@ -7,6 +7,7 @@ import type {
   LabelRuleCreate,
   LabelRuleUpdate,
   LogsResponse,
+  PoolResponse,
   SourceItemListResponse,
   SourceItemResponse,
   SourceUpdate,
@@ -56,6 +57,18 @@ export const jobDetail = (state: DemoState, id: string) => {
   const job = state.jobs.find((j) => j.id === id);
   return job && toDetail(job);
 };
+
+/** Pools as the backend lists them; a job counts toward the pool that runs its stage. */
+export function pools(state: DemoState): PoolResponse[] {
+  const of = (stage: string) => (stage === 'transfer' ? 'download' : ['verify', 'extract', 'move', 'cleanup'].includes(stage) ? 'background' : 'simple');
+  const count = (pool: string, status: string) => state.jobs.filter((j) => of(j.stage) === pool && j.status === status).length;
+  return [
+    { name: 'background', limit: 2 },
+    { name: 'download', limit: 3 },
+    { name: 'simple', limit: 8 },
+    { name: 'unlimited', limit: null },
+  ].map((p) => ({ ...p, running: count(p.name, 'running'), waiting: count(p.name, 'waiting') }));
+}
 
 export function dashboard(state: DemoState): DashboardResponse {
   const by_status: Record<string, number> = {};
@@ -236,6 +249,7 @@ export function registerRoutes(): void {
   authed('/api/v1/jobs', ({ query }) => json(listJobs(store.get(), query)));
   authed('/api/v1/jobs/{id}', ({ params }) => found(jobDetail(store.get(), params.id), 'Job'));
   authed('/api/v1/dashboard', () => json(dashboard(store.get())));
+  authed('/api/v1/system/pools', () => json(pools(store.get())));
   authed('/api/v1/source-items', ({ query }) => json(listItems(store.get(), query)));
   authed('/api/v1/source-items/{id}', ({ params }) => found(itemDetail(store.get(), params.id), 'Source item'));
   authed('/api/v1/sources', () => json(store.get().sources));
