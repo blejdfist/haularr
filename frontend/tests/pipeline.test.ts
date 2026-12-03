@@ -9,6 +9,11 @@ describe('jobSteps', () => {
   it('has seven phases in order', () => {
     expect(PHASES.map((p) => p.label)).toEqual(['Download', 'Library', 'Transfer', 'Verify', 'Unpack', 'Import', 'Finish']);
   });
+  it('has no library or import step when the tag has no library', () => {
+    const steps = jobSteps({ status: 'running', stage: 'transfer', library_name: null });
+    expect(steps.map((x) => x.label)).toEqual(['Download', 'Transfer', 'Verify', 'Unpack', 'Finish']);
+    expect(steps[1].state).toBe('active');
+  });
   it('waiting for a slot', () => {
     const job = { status: 'waiting', stage: 'verify' };
     expect(jobSteps(job)[3].state).toBe('queued');

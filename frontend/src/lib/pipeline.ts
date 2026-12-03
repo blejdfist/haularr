@@ -32,6 +32,7 @@ type JobLike = {
   downloading?: boolean;
   reason?: string | null;
   reason_detail?: string | null;
+  library_name?: string | null; // null: the tag has no library, so no check and no import
 };
 
 /** The line saying why the job is stuck. */
@@ -50,8 +51,9 @@ export function detailFor(job: JobLike): string | undefined {
 
 export function jobSteps(job: JobLike, progress?: number): Step[] {
   const state = job.downloading ? 'active' : STATE[job.status];
-  const cur = Math.max(0, PHASES.findIndex((p) => p.stages.includes(job.stage)));
-  return PHASES.map((p, i): Step => {
+  const phases = job.library_name === null ? PHASES.filter((p) => p.key !== 'library' && p.key !== 'import') : PHASES;
+  const cur = Math.max(0, phases.findIndex((p) => p.stages.includes(job.stage)));
+  return phases.map((p, i): Step => {
     const base = { key: p.key, label: p.label };
     // Unknown status (completed) means the job is finished.
     if (!state || i < cur) return { ...base, state: 'done' };

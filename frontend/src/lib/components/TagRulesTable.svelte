@@ -11,14 +11,15 @@
     seenLabels,
   }: { rules: LabelRuleResponse[]; libraries: LibraryResponse[]; seenLabels: string[] } = $props();
 
-  type Row = { id: string | null; label: string; library: string; tmp: string; done: string; enabled: boolean };
+  const NONE = 'none'; // the select has no way to pick an empty value
+  type Row = { id: string | null; label: string; library: string; tmp: string; done: string; enabled: boolean; auto: boolean };
   // Rule id being edited, 'new' for a new tag, null = none (id, not index: rows can be deleted while editing)
   let editing = $state<string | null>(null);
-  let draft = $state<Row>({ id: null, label: '', library: '', tmp: '', done: '', enabled: true });
+  let draft = $state<Row>({ id: null, label: '', library: NONE, tmp: '', done: '', enabled: true, auto: true });
   let nextDraftId = 0;
 
   const libItems = $derived([
-    { value: '', name: 'Select library...' },
+    { value: NONE, name: 'No library (download only)' },
     ...libraries.map((l) => ({ value: l.id, name: `${l.name} (${l.adapter_type})` })),
   ]);
   const libName = (id: string | null) => libraries.find((l) => l.id === id)?.name ?? '—';
@@ -28,27 +29,28 @@
     draft = {
       id: r.id,
       label: r.label,
-      library: r.library_instance_id ?? '',
+      library: r.library_instance_id ?? NONE,
       tmp: r.temporary_directory,
       done: r.completed_directory,
       enabled: r.enabled,
+      auto: r.automatic_processing,
     };
     editing = r.id;
   }
 
   function add() {
-    draft = { id: null, label: '', library: '', tmp: '', done: '', enabled: true };
+    draft = { id: null, label: '', library: NONE, tmp: '', done: '', enabled: true, auto: true };
     editing = 'new';
   }
 
   function save() {
     const fields = {
       label: draft.label.trim(),
-      library_instance_id: draft.library || null,
+      library_instance_id: draft.library === NONE ? null : draft.library,
       temporary_directory: draft.tmp,
       completed_directory: draft.done,
       enabled: draft.enabled,
-      automatic_processing: true,
+      automatic_processing: draft.auto,
     };
     rules = draft.id
       ? rules.map((r) => (r.id === draft.id ? { ...r, ...fields } : r))
@@ -62,7 +64,7 @@
     if (editing === id) editing = null;
   }
 
-  const valid = $derived(!!draft.label.trim() && !!draft.library && !!draft.tmp && !!draft.done);
+  const valid = $derived(!!draft.label.trim() && !!draft.tmp && !!draft.done);
 </script>
 
 {#snippet form()}
@@ -72,8 +74,11 @@
       <Input id="t-label" list="seen-labels" bind:value={draft.label} placeholder="tv-sonarr" />
     </div>
     <div>
-      <Label for="t-lib" class="mb-1">Library *</Label>
+      <Label for="t-lib" class="mb-1">Library</Label>
       <Select id="t-lib" items={libItems} bind:value={draft.library} />
+      {#if draft.library === NONE}
+        <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Files go to the completed folder and are not imported anywhere.</p>
+      {/if}
     </div>
     <div>
       <Label for="t-tmp" class="mb-1">Temporary folder *</Label>
@@ -84,7 +89,10 @@
       <FileBrowserInput id="t-done" bind:value={draft.done} label="Completed folder" placeholder="/data/completed" />
     </div>
     <div class="flex items-center justify-between gap-2 md:col-span-2">
-      <Toggle bind:checked={draft.enabled}>Enabled</Toggle>
+      <div class="flex flex-wrap gap-x-5 gap-y-2">
+        <Toggle bind:checked={draft.enabled}>Enabled</Toggle>
+        <Toggle bind:checked={draft.auto}>Download automatically</Toggle>
+      </div>
       <div class="flex gap-2">
         <Button size="xs" color="alternative" onclick={() => (editing = null)}>Cancel</Button>
         <Button size="xs" disabled={!valid} onclick={save}>
@@ -111,6 +119,7 @@
             <span class="text-gray-400">→</span>
             <span>{libName(r.library_instance_id)}</span>
             {#if !r.enabled}<Badge color="gray">Disabled</Badge>{/if}
+            {#if !r.automatic_processing}<Badge color="gray">Manual download</Badge>{/if}
           </div>
           <div class="truncate text-xs text-gray-500 dark:text-gray-400">
             {r.temporary_directory} → {r.completed_directory}

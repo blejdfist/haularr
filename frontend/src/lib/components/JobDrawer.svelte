@@ -289,9 +289,9 @@
           <Button size="xs" color="alternative" disabled={busy} onclick={() => act((job_id) => sdk.jobs.retryImport({ job_id }))}>Retry import</Button>
         {/if}
         {#if job.status === 'blocked' && job.reason === 'approval' && !gone}
-          <Button size="xs" disabled={busy} onclick={() => act((job_id) => sdk.jobs.approve({ job_id }))}>Start</Button>
+          <Button size="xs" disabled={busy} onclick={() => act((job_id) => sdk.jobs.approve({ job_id }))}>Transfer</Button>
         {/if}
-        {#if !gone && ['source_download', 'check_library'].includes(job.stage) && !['waiting', 'running', 'cancelled'].includes(job.status) && !job.config_snapshot?.skip_library}
+        {#if !gone && job.library_name && ['source_download', 'check_library'].includes(job.stage) && !['waiting', 'running', 'cancelled'].includes(job.status) && !job.config_snapshot?.skip_library}
           <Button
             size="xs"
             color="alternative"
