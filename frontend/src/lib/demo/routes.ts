@@ -102,11 +102,6 @@ export function dashboard(state: DemoState): DashboardResponse {
     sources,
     enabled_sources: state.sources.filter((s) => s.enabled).length,
     source_items_total: state.items.length,
-    recent_jobs: state.jobs
-      .filter((j) => j.ended_at)
-      .sort((a, b) => b.ended_at!.localeCompare(a.ended_at!))
-      .slice(0, 10)
-      .map(({ id, status, stage, ended_at }) => ({ id, status, stage, ended_at })),
   };
 }
 

@@ -37,25 +37,17 @@ class SourceHealthResponse(BaseModel):
     last_scan_error: str | None
 
 
-class RecentJobResponse(BaseModel):
-    id: str
-    status: str
-    stage: str
-    ended_at: str | None
-
-
 class DashboardResponse(BaseModel):
     jobs: DashboardJobsResponse
     source_health: list[SourceHealthResponse]
     sources: dict[str, int]
     enabled_sources: int
     source_items_total: int
-    recent_jobs: list[RecentJobResponse]
 
 
 @router.get("/dashboard", operation_id="dashboard.get", response_model=DashboardResponse)
 async def get_dashboard(session: SessionDep):
-    """Job counts by status, completions, source scan health and the 10 most recently ended jobs."""
+    """Job counts by status, completions and source scan health."""
 
     # Job counts by status
     status_counts = {}
@@ -114,20 +106,6 @@ async def get_dashboard(session: SessionDep):
         for s in (await session.execute(select(SourceInstance))).scalars().all()
     ]
 
-    # Recently completed/failed (last 10)
-    recent_result = await session.execute(
-        select(Job).where(Job.ended_at.is_not(None)).order_by(Job.ended_at.desc()).limit(10)
-    )
-    recent_jobs = [
-        {
-            "id": j.id,
-            "status": j.status,
-            "stage": j.stage,
-            "ended_at": j.ended_at.isoformat() if j.ended_at else None,
-        }
-        for j in recent_result.scalars().all()
-    ]
-
     return {
         "jobs": {
             "queued": status_counts.get("queued", 0),
@@ -146,7 +124,6 @@ async def get_dashboard(session: SessionDep):
         "sources": source_counts,
         "enabled_sources": enabled_sources,
         "source_items_total": total_items,
-        "recent_jobs": recent_jobs,
     }
 
 

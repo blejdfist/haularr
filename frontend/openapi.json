@@ -1910,7 +1910,7 @@
           "system"
         ],
         "summary": "Get Dashboard",
-        "description": "Job counts by status, completions, source scan health and the 10 most recently ended jobs.",
+        "description": "Job counts by status, completions and source scan health.",
         "operationId": "dashboard.get",
         "responses": {
           "200": {
@@ -2556,13 +2556,6 @@
           "source_items_total": {
             "type": "integer",
             "title": "Source Items Total"
-          },
-          "recent_jobs": {
-            "items": {
-              "$ref": "#/components/schemas/RecentJobResponse"
-            },
-            "type": "array",
-            "title": "Recent Jobs"
           }
         },
         "type": "object",
@@ -2571,8 +2564,7 @@
           "source_health",
           "sources",
           "enabled_sources",
-          "source_items_total",
-          "recent_jobs"
+          "source_items_total"
         ],
         "title": "DashboardResponse"
       },
@@ -4432,41 +4424,6 @@
         ],
         "title": "Reason",
         "description": "Why a stage or job is not simply getting on with it; shown in the UI."
-      },
-      "RecentJobResponse": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id"
-          },
-          "status": {
-            "type": "string",
-            "title": "Status"
-          },
-          "stage": {
-            "type": "string",
-            "title": "Stage"
-          },
-          "ended_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ended At"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "status",
-          "stage",
-          "ended_at"
-        ],
-        "title": "RecentJobResponse"
       },
       "RetryImportResponse": {
         "properties": {

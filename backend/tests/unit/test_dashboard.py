@@ -16,7 +16,6 @@ async def test_dashboard_empty(auth_client):
     assert "jobs" in data
     assert "sources" in data
     assert "source_items_total" in data
-    assert "recent_jobs" in data
 
     # Check job counts structure
     jobs = data["jobs"]
