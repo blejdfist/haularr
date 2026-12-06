@@ -355,17 +355,11 @@ class JobRepository:
         await self.session.flush()
         return obj
 
-    async def get(self, job_id: str) -> Job | None:
-        result = await self.session.execute(
-            select(Job)
-            .where(Job.id == job_id)
-            .options(
-                selectinload(Job.stage_runs),
-                selectinload(Job.job_files),
-                selectinload(Job.events),
-            )
-        )
-        return result.scalar_one_or_none()
+    async def get(self, job_id: str, load: Sequence[Any] = (Job.job_files,)) -> Job | None:
+        """The job with the given relationships loaded. The default is what the stages read; a
+        job whose session has closed can't load the rest."""
+        query = select(Job).where(Job.id == job_id).options(*(selectinload(r) for r in load))
+        return (await self.session.execute(query)).scalar_one_or_none()
 
     async def get_active_for_item(self, source_item_id: str) -> Job | None:
         """Return non-terminal job for source item (at most one)."""

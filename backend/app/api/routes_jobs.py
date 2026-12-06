@@ -175,7 +175,7 @@ async def list_jobs(
 async def get_job(job_id: str, session: SessionDep):
     """Get one job with its stage runs, files (with transfer status) and event timeline."""
     repo = JobRepository(session)
-    obj = await repo.get(job_id)
+    obj = await repo.get(job_id, load=(Job.stage_runs, Job.job_files, Job.events))
     if not obj:
         raise HTTPException(status_code=404, detail="Job not found")
     item = await session.get(SourceItem, obj.source_item_id)
@@ -229,7 +229,7 @@ async def get_job(job_id: str, session: SessionDep):
 
 
 async def _get_job(repo: JobRepository, job_id: str) -> Job:
-    job = await repo.get(job_id)
+    job = await repo.get(job_id, load=())
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     return job
