@@ -28,7 +28,7 @@ const csv = (q: Query, key: string) => q.get(key)?.split(',').filter(Boolean);
 
 /** The job as the API shows it: no demo-only fields. */
 const toDetail = ({ stage_progress, ...job }: DemoJob): JobDetailResponse => job;
-const toListJob = ({ stage_runs, files, events, stage_progress, ...job }: DemoJob): JobResponse => job;
+const toListJob = ({ stage_runs, files, events, stage_progress, config_snapshot, ...job }: DemoJob): JobResponse => job;
 
 export function listJobs(state: DemoState, q: Query): JobListResponse {
   const statuses = csv(q, 'status');

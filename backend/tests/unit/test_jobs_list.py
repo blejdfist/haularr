@@ -81,6 +81,7 @@ async def test_list_includes_title_and_library_name(auth_client, settings):
     item = (await auth_client.get("/api/v1/jobs")).json()["items"][0]
     assert item["title"] == "Title 0"
     assert item["library_name"] == "My Sonarr"
+    assert "config_snapshot" not in item
 
 
 @pytest.mark.asyncio
@@ -95,7 +96,10 @@ async def test_list_library_name_null_when_library_missing(auth_client, settings
 async def test_get_job_includes_library_name(auth_client, settings):
     await _seed(settings, [("completed", 1)])
     job_id = (await auth_client.get("/api/v1/jobs")).json()["items"][0]["id"]
-    assert (await auth_client.get(f"/api/v1/jobs/{job_id}")).json()["library_name"] == "My Sonarr"
+    detail = (await auth_client.get(f"/api/v1/jobs/{job_id}")).json()
+    assert detail["library_name"] == "My Sonarr"
+    assert detail["title"] == "Title 0"
+    assert "config_snapshot" in detail
 
 
 @pytest.mark.asyncio

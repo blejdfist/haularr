@@ -40,7 +40,6 @@ class JobResponse(BaseModel):
     source_removed: bool
     attempts: int
     priority: int
-    config_snapshot: dict[str, Any]
     next_run_at: str | None
     created_at: str | None
     updated_at: str | None
@@ -107,6 +106,7 @@ class JobEventResponse(BaseModel):
 
 
 class JobDetailResponse(JobResponse):
+    config_snapshot: dict[str, Any]
     stage_runs: list[StageRunResponse]
     files: list[JobFileResponse]
     events: list[JobEventResponse]
@@ -178,7 +178,10 @@ async def get_job(job_id: str, session: SessionDep):
     obj = await repo.get(job_id)
     if not obj:
         raise HTTPException(status_code=404, detail="Job not found")
-    result = _job_to_dict(obj, await session.get(SourceItem, obj.source_item_id))
+    item = await session.get(SourceItem, obj.source_item_id)
+    result = _job_to_dict(obj, item)
+    result["title"] = item.title if item else None
+    result["config_snapshot"] = obj.config_snapshot_json
     library_id = (obj.config_snapshot_json or {}).get("library_instance_id")
     library = await session.get(LibraryInstance, library_id) if library_id else None
     result["library_name"] = library.name if library else None
@@ -453,7 +456,6 @@ def _job_to_dict(obj: Any, item: SourceItem | None) -> dict:
         "source_removed": bool(item and item.removed_at),
         "attempts": obj.attempts,
         "priority": obj.priority,
-        "config_snapshot": obj.config_snapshot_json,
         "next_run_at": obj.next_run_at.isoformat() if obj.next_run_at else None,
         "created_at": obj.created_at.isoformat() if obj.created_at else None,
         "updated_at": obj.updated_at.isoformat() if obj.updated_at else None,

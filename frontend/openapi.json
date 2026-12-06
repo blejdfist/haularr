@@ -3107,11 +3107,6 @@
             "type": "integer",
             "title": "Priority"
           },
-          "config_snapshot": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Config Snapshot"
-          },
           "next_run_at": {
             "anyOf": [
               {
@@ -3236,6 +3231,11 @@
             "type": "array",
             "title": "Stages"
           },
+          "config_snapshot": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Config Snapshot"
+          },
           "stage_runs": {
             "items": {
               "$ref": "#/components/schemas/StageRunResponse"
@@ -3269,7 +3269,6 @@
           "source_removed",
           "attempts",
           "priority",
-          "config_snapshot",
           "next_run_at",
           "created_at",
           "updated_at",
@@ -3282,6 +3281,7 @@
           "label",
           "library_name",
           "stages",
+          "config_snapshot",
           "stage_runs",
           "files",
           "events"
@@ -3451,11 +3451,6 @@
             "type": "integer",
             "title": "Priority"
           },
-          "config_snapshot": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Config Snapshot"
-          },
           "next_run_at": {
             "anyOf": [
               {
@@ -3592,7 +3587,6 @@
           "source_removed",
           "attempts",
           "priority",
-          "config_snapshot",
           "next_run_at",
           "created_at",
           "updated_at",

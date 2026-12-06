@@ -243,7 +243,7 @@
       <div class="pr-8">
         <!-- Release names are one long token: allow breaks after the dots, not mid-word. -->
         <h3 class="text-lg font-semibold break-words text-gray-900 dark:text-white">
-          {#each (job.config_snapshot?.title ?? '—').split('.') as part, i}{#if i}.<wbr />{/if}{part}{/each}
+          {#each (job.title ?? '—').split('.') as part, i}{#if i}.<wbr />{/if}{part}{/each}
         </h3>
         <!-- Route: where the release comes from and which library it goes to. -->
         <div class="mt-2 flex flex-wrap items-center gap-1.5 text-sm">
