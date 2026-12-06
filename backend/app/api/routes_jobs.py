@@ -244,8 +244,8 @@ def _require_status(job: Job, allowed: tuple[JobStatus, ...], action: str) -> No
 
 
 @router.post("/jobs/{job_id}/pause", operation_id="jobs.pause", response_model=JobActionResponse)
-async def pause_job(job_id: str, session: SessionDep):
-    """Pause a job; the scheduler skips it until resumed."""
+async def pause_job(job_id: str, request: Request, session: SessionDep):
+    """Pause a job, stopping its running stage; the scheduler skips it until resumed."""
     repo = JobRepository(session)
     job = await _get_job(repo, job_id)
     _require_status(job, _PAUSABLE, "pause")
@@ -254,6 +254,8 @@ async def pause_job(job_id: str, session: SessionDep):
         job_id=job_id, severity="info", kind="job.paused", message="Job paused by user"
     )
     await session.commit()
+    if scheduler := getattr(request.app.state, "scheduler", None):
+        scheduler.cancel_job(job_id)
     return {"status": job.status, "job_id": job_id}
 
 
