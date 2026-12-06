@@ -56,8 +56,8 @@ async def job_changes(
 ) -> tuple[list[dict], datetime | None]:
     """Jobs that changed since the last check, and the new ``since`` cursor.
 
-    ``sent`` maps job id to the last state sent, so heartbeats (which bump
-    ``updated_at`` without changing anything visible) produce no events.
+    ``sent`` maps job id to the last state sent, so a save that bumps
+    ``updated_at`` without changing anything visible produces no event.
     Live jobs (running, or downloading on the seedbox) are always checked: extract and
     seedbox progress live on the stage run and file rows (added up front, then flipped
     per transfer), which do not touch the job row. ``files`` counts them by transfer

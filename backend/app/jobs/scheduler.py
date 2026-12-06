@@ -92,12 +92,11 @@ class JobScheduler:
         async with factory() as session:
             repo = JobRepository(session)
             worker_token = str(uuid.uuid4())
-            lease_until = _utcnow() + timedelta(seconds=self.settings.stage_lease_seconds)
             now = _utcnow()
 
             try:
                 stages = list(WORKERS)
-                job = await repo.claim_next(stages, worker_token, lease_until, now)
+                job = await repo.claim_next(stages, worker_token, now)
             except Exception:
                 logger.exception("Claim failed")
                 return False
@@ -131,12 +130,9 @@ class JobScheduler:
 
         except asyncio.CancelledError:
             if not self._running:
-                # Shutdown, not the user: expire the lease so startup recovery requeues it
+                # Shutdown, not the user: startup recovery requeues it
                 # (a pause would leave it waiting for the user to resume it).
                 logger.info("Job %s stage %s interrupted by shutdown", runner.label, stage)
-                async with get_session_factory(self.settings)() as session:
-                    await JobRepository(session).update(job_id, lease_expires_at=_utcnow())
-                    await session.commit()
                 return
             logger.info("Job %s stage %s cancelled", runner.label, stage)
             await self._transition_cancelled(job_id, stage)
@@ -156,7 +152,7 @@ class JobScheduler:
             if not job:
                 return
             following = job.next_stage
-            job.worker_token = job.lease_expires_at = None
+            job.worker_token = None
             if following is None:
                 # Last stage — mark completed
                 job.set_status(JobStatus.COMPLETED)
@@ -223,7 +219,7 @@ class JobScheduler:
                     message = f"Stage {stage} needs attention: {result.detail}"
 
             job.set_status(status, result.reason, result.detail, retry_at)
-            job.worker_token = job.lease_expires_at = None
+            job.worker_token = None
             await repo.add_event(
                 job_id=job_id,
                 severity=severity,
@@ -243,7 +239,7 @@ class JobScheduler:
             if not job or job.status == JobStatus.CANCELLED:
                 return
             job.set_status(JobStatus.PAUSED)
-            job.worker_token = job.lease_expires_at = None
+            job.worker_token = None
             await repo.add_event(
                 job_id=job_id,
                 severity="info",

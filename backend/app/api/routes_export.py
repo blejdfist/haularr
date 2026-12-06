@@ -56,7 +56,6 @@ async def export_config(request: Request, session: SessionDep):
             "completed_history_days": settings.completed_history_days,
             "discovery_interval_seconds": settings.discovery_interval_seconds,
             "retry_limit": settings.retry_limit,
-            "stage_lease_seconds": settings.stage_lease_seconds,
         },
         "sources": [
             {

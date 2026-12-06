@@ -103,11 +103,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     from app.jobs.recovery import Recovery
     from app.jobs.scheduler import JobScheduler
 
-    # Recover expired leases first
-    recovery = Recovery(settings)
-    reclaimed = await recovery.recover_expired_leases()
-    if reclaimed:
-        logger.info("Recovered %d expired jobs on startup", reclaimed)
+    # Jobs the last run left unfinished go back in the queue first
+    await Recovery(settings).requeue_interrupted()
 
     scheduler = JobScheduler(settings)
     app.state.scheduler = scheduler
@@ -158,7 +155,6 @@ async def _load_persisted_settings(settings: Settings) -> None:
         "completed_history_days",
         "discovery_interval_seconds",
         "retry_limit",
-        "stage_lease_seconds",
     ]
     try:
         from app.database.repositories import SettingsRepository

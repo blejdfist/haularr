@@ -309,7 +309,7 @@ async def restart_job(job_id: str, session: SessionDep):
     job.stage = initial_stage(item, stages)
     make_ready(job)
     job.attempts = 0
-    job.ended_at = job.worker_token = job.lease_expires_at = None
+    job.ended_at = job.worker_token = None
     job.download_bytes_done = 0
     await session.execute(
         delete(JobFile).where(JobFile.job_id == job_id)

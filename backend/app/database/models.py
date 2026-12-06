@@ -298,7 +298,6 @@ class Job(Base):
             "priority",
             "created_at",
         ),
-        Index("ix_jobs_lease_expires", "lease_expires_at"),
         Index("ix_jobs_source_item", "source_item_id"),
     )
 
@@ -316,9 +315,6 @@ class Job(Base):
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     worker_token: Mapped[str | None] = mapped_column(String(36), nullable=True)
-    lease_expires_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utcnow
     )

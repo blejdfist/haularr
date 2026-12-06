@@ -9,7 +9,7 @@ Acceptance criteria:
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 import pytest
 from app.database.models import Job
@@ -42,14 +42,13 @@ async def test_scheduler_starts_and_stops(app):
 
 
 @pytest.mark.asyncio
-async def test_lease_expiry_and_recovery(app, settings):
-    """Expired leases are reclaimed by recovery."""
+async def test_running_job_is_requeued_by_recovery(app, settings):
+    """A job the last run left running goes back in the queue."""
     from app.database.session import get_session_factory
     from app.jobs.recovery import Recovery
 
     factory = get_session_factory(settings)
 
-    # Create a job with an expired lease
     async with factory() as session:
         source_repo = SourceRepository(session)
         source = await source_repo.create(
@@ -77,8 +76,6 @@ async def test_lease_expiry_and_recovery(app, settings):
         )
 
         job_repo = JobRepository(session)
-        # Create job with expired lease (lease expired 1 hour ago)
-        past_time = datetime.now(UTC) - timedelta(hours=1)
         job = await job_repo.create(
             source_item_id=item.id,
             rule_id=rule.id,
@@ -86,14 +83,13 @@ async def test_lease_expiry_and_recovery(app, settings):
             status=JobStatus.RUNNING,
             stage=JobStage.TRANSFER,
             worker_token="old-token",
-            lease_expires_at=past_time,
         )
         await session.commit()
         job_id = job.id
 
     # Run recovery
     recovery = Recovery(settings)
-    reclaimed = await recovery.recover_expired_leases()
+    reclaimed = await recovery.requeue_interrupted()
     assert reclaimed == 1
 
     # Verify job is back to queued
@@ -102,7 +98,6 @@ async def test_lease_expiry_and_recovery(app, settings):
         job = result.scalar_one()
         assert job.status == JobStatus.QUEUED
         assert job.worker_token is None
-        assert job.lease_expires_at is None
 
 
 @pytest.mark.asyncio
@@ -182,16 +177,15 @@ async def test_job_claim_atomicity(app, settings):
     # Two workers try to claim simultaneously
     token1 = str(uuid.uuid4())
     token2 = str(uuid.uuid4())
-    lease_until = datetime.now(UTC) + timedelta(seconds=90)
     now = datetime.now(UTC)
 
     async with factory() as session:
         repo = JobRepository(session)
-        claimed1 = await repo.claim_next([JobStage.CHECK_LIBRARY], token1, lease_until, now)
+        claimed1 = await repo.claim_next([JobStage.CHECK_LIBRARY], token1, now)
 
     async with factory() as session:
         repo = JobRepository(session)
-        claimed2 = await repo.claim_next([JobStage.CHECK_LIBRARY], token2, lease_until, now)
+        claimed2 = await repo.claim_next([JobStage.CHECK_LIBRARY], token2, now)
 
     # First claim succeeds, second gets nothing
     assert claimed1 is not None

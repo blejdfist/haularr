@@ -53,7 +53,6 @@ class Settings(BaseSettings):
     completed_history_days: int = 14
     discovery_interval_seconds: int = 30
     retry_limit: int = 5
-    stage_lease_seconds: int = 90
 
     # Static frontend
     static_dir: Path = Field(default_factory=default_static_dir)

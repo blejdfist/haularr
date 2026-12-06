@@ -31,4 +31,4 @@ async def test_blocked_without_retry_time_is_not_claimed(app, settings):
         await session.commit()
     async with get_session_factory(settings)() as session:
         now = datetime.now(UTC)
-        assert await JobRepository(session).claim_next(["transfer"], "t", now, now) is None
+        assert await JobRepository(session).claim_next(["transfer"], "t", now) is None

@@ -183,18 +183,6 @@ async def test_report_writes_stage_run_progress(app, settings):
     assert saved.progress_json == {"files": 1}
 
 
-@pytest.mark.asyncio
-async def test_heartbeat_renews_lease(app, settings):
-    from app.jobs.runner import JobRunner
-
-    _, job_id = await _job(settings)
-    async with get_session_factory(settings)() as session:
-        (await session.get_one(Job, job_id)).worker_token = "tok"
-        await session.commit()
-    await JobRunner(settings, job_id, "transfer", "tok")._renew_lease()
-    assert (await _get(settings, job_id)).lease_expires_at is not None
-
-
 async def test_restart_runs_job_from_the_beginning(auth_client, settings):
     """Restart: back to the first stage with a clean slate, files re-downloaded."""
     from app.database.models import JobFile

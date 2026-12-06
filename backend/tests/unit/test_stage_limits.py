@@ -1,7 +1,7 @@
 import asyncio
-from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
+import pytest
 from app.database.models import Job
 from app.database.session import get_session_factory
 from app.jobs.recovery import Recovery
@@ -115,14 +115,11 @@ async def test_writes_outlast_a_burst_of_jobs(app, settings):
         assert await session.scalar(text("PRAGMA busy_timeout")) >= 30_000
 
 
-async def test_waiting_job_is_requeued_after_restart(app, settings):
-    _, job_id = await _job(settings, "waiting")
-    async with get_session_factory(settings)() as session:  # a quick restart: lease still valid
-        job = await session.get_one(Job, job_id)
-        job.lease_expires_at = datetime.now(UTC) + timedelta(seconds=90)
-        await session.commit()
+@pytest.mark.parametrize("status", ["waiting", "running"])
+async def test_claimed_job_is_requeued_after_restart(app, settings, status):
+    _, job_id = await _job(settings, status)
 
-    await Recovery(settings).recover_expired_leases()
+    await Recovery(settings).requeue_interrupted()
 
     assert (await _get(settings, job_id)).status == "queued"
 

@@ -1,17 +1,11 @@
-"""Recovery — runs on startup to reclaim expired leases and reconcile state.
-
-On startup/periodic recovery, reclaim expired leases ONLY after
-reconciling on-disk/external effects. A completed transfer file must
-not be redownloaded because its stage DB update was interrupted.
-"""
+"""Recovery — runs on startup and requeues the jobs the last run left unfinished."""
 
 from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
 
-from sqlalchemy import and_, or_, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import and_, select, update
 
 from app.database.models import Job, JobFile, StageRun
 from app.database.session import get_session_factory
@@ -28,54 +22,33 @@ def _utcnow() -> datetime:
 
 
 class Recovery:
-    """Handles job recovery on startup and periodic lease cleanup."""
+    """Handles job recovery on startup."""
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
 
-    async def recover_expired_leases(self) -> int:
-        """Reclaim waiting jobs and running jobs with expired leases. Runs at startup only.
+    async def requeue_interrupted(self) -> int:
+        """Requeue every job the last run left waiting or running. Returns how many.
 
-        Returns count of reclaimed jobs.
+        Jobs only run in this process, so none of them survives a restart.
         """
         factory = get_session_factory(self.settings)
         now = _utcnow()
         reclaimed = 0
 
         async with factory() as session:
-            # No claim survives a restart, and a waiting job has not started: take them all.
-            # A running one is left until its lease expires.
             result = await session.execute(
                 select(Job).where(
-                    and_(
-                        or_(
-                            Job.status == JobStatus.WAITING,
-                            and_(
-                                Job.status == JobStatus.RUNNING,
-                                Job.lease_expires_at <= now,
-                            ),
-                        ),
-                        Job.ended_at.is_(None),
-                    )
+                    Job.status.in_([JobStatus.WAITING, JobStatus.RUNNING]),
+                    Job.ended_at.is_(None),
                 )
             )
-            expired_jobs = result.scalars().all()
+            interrupted = result.scalars().all()
 
-            for job in expired_jobs:
-                logger.warning(
-                    "Reclaiming job %s (stage %s), lease until %s",
-                    job_name(job),
-                    job.stage,
-                    job.lease_expires_at,
-                )
-
-                # Reconcile: check if the stage's files are on disk
-                # For download stage, check if .part files exist
-                await self._reconcile_job(session, job)
-
-                # Reset to queued for retry
+            for job in interrupted:
+                logger.warning("Requeueing job %s (stage %s)", job_name(job), job.stage)
                 job.set_status(JobStatus.QUEUED)
-                job.worker_token = job.lease_expires_at = None
+                job.worker_token = None
                 await session.execute(
                     update(JobFile)
                     .where(
@@ -100,29 +73,12 @@ class Recovery:
                     run.status = Stage.Status.FAILED
                     run.ended_at = now
                     run.reason = Reason.INTERRUPTED
-                    run.reason_detail = "Lease expired during execution, reclaimed by recovery"
+                    run.reason_detail = "Interrupted by a restart"
 
                 reclaimed += 1
 
             if reclaimed:
                 await session.commit()
-                logger.info("Reclaimed %d expired jobs", reclaimed)
+                logger.info("Requeued %d interrupted jobs", reclaimed)
 
         return reclaimed
-
-    async def _reconcile_job(self, session: AsyncSession, job: Job) -> None:
-        """Reconcile on-disk state with DB state before reclaiming.
-
-        For download stage: .part files on disk are authoritative.
-        For other stages: the stage will re-run from the beginning.
-        """
-        if job.stage == "transfer":
-            config = job.config_snapshot_json
-            config.get("temporary_directory", "/tmp")
-            # Job files that were marked in_progress are reset to pending
-            # so the download stage will resume from the .part file offset
-            logger.info("Reconciling download for job %s — .part files will resume", job_name(job))
-        elif job.stage in ("extract", "move"):
-            # These stages may have partial output on disk
-            # The stage handler should be idempotent and clean up incomplete work
-            logger.info("Reconciling %s for job %s", job.stage, job_name(job))

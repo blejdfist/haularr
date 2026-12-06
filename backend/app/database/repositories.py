@@ -421,7 +421,6 @@ class JobRepository:
         self,
         stages: Sequence[str],
         worker_token: str,
-        lease_until: datetime,
         now: datetime,
     ) -> Job | None:
         """Atomic claim of the next eligible job in any of the given stages."""
@@ -452,7 +451,6 @@ class JobRepository:
                 reason_detail=None,
                 next_run_at=None,
                 worker_token=worker_token,
-                lease_expires_at=lease_until,
                 updated_at=_utcnow(),
             )
             .returning(Job.id)

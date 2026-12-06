@@ -428,7 +428,6 @@ export function seed(now: number): DemoState {
       completed_history_days: 14,
       discovery_interval_seconds: 30,
       retry_limit: 5,
-      stage_lease_seconds: 90,
     },
     logs,
   };

@@ -10,7 +10,6 @@
     ['completed_history_days', 'Completed history (days)'],
     ['discovery_interval_seconds', 'Discovery interval (seconds)'],
     ['retry_limit', 'Retry limit'],
-    ['stage_lease_seconds', 'Stage lease (seconds)'],
   ] as const;
 
   let values = $state<Record<string, number>>({});

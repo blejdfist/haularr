@@ -16,7 +16,7 @@ from tests.unit.test_jobs_list import _seed
 
 
 @pytest.mark.asyncio
-async def test_job_changes_skip_heartbeats_and_report_new_jobs(app, settings):
+async def test_job_changes_skip_touches_and_report_new_jobs(app, settings):
     await _seed(settings, [("running", 1)])
     factory = get_session_factory(settings)
     sent: dict[str, str] = {}
@@ -25,8 +25,8 @@ async def test_job_changes_skip_heartbeats_and_report_new_jobs(app, settings):
         assert [c["status"] for c in changes] == ["running"]
         job_id = changes[0]["id"]
 
-        # Heartbeat: updated_at moves, nothing visible changes.
-        await s.execute(update(Job).where(Job.id == job_id).values(lease_expires_at=func.now()))
+        # A save that only moves updated_at changes nothing visible.
+        await s.execute(update(Job).where(Job.id == job_id).values(updated_at=func.now()))
         await s.commit()
         changes, since = await job_changes(s, since, sent)
         assert changes == []

@@ -17,7 +17,6 @@ class SettingsResponse(BaseModel):
     completed_history_days: int
     discovery_interval_seconds: int
     retry_limit: int
-    stage_lease_seconds: int
 
 
 class SettingsPatch(BaseModel):
@@ -27,7 +26,6 @@ class SettingsPatch(BaseModel):
     completed_history_days: int | None = None
     discovery_interval_seconds: int | None = None
     retry_limit: int | None = None
-    stage_lease_seconds: int | None = None
 
 
 @router.get("/settings", response_model=SettingsResponse, operation_id="settings.get")
@@ -41,7 +39,6 @@ async def get_settings_api(request: Request) -> SettingsResponse:
         completed_history_days=settings.completed_history_days,
         discovery_interval_seconds=settings.discovery_interval_seconds,
         retry_limit=settings.retry_limit,
-        stage_lease_seconds=settings.stage_lease_seconds,
     )
 
 

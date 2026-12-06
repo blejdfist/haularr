@@ -91,7 +91,6 @@ async def create_job(
         "temporary_directory": rule.temporary_directory,
         "completed_directory": rule.completed_directory,
         "retry_limit": settings.retry_limit,
-        "stage_lease_seconds": settings.stage_lease_seconds,
         "title": item.title,
         "approved": approved,
         "stages": build_pipeline(rule.library_instance_id),

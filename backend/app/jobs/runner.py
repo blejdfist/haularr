@@ -1,7 +1,7 @@
 """Job runner — runs one stage of one job.
 
 The stages are the classes in app.jobs.stages, each idempotent and reconcileable, listed
-in app.jobs.pipeline. Each runs in a slot of its pool.
+in app.jobs.workers, in the order of the job's own stage list. Each runs in a slot of its pool.
 Stages run outside the DB transaction; progress is persisted periodically.
 """
 
@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 from sqlalchemy import update
 
@@ -38,7 +38,6 @@ class JobRunner:
         self.job_id = job_id
         self.stage = stage
         self.worker_token = worker_token
-        self._heartbeat_task: asyncio.Task | None = None
         self.label = job_id  # "Title" (id) once the job is loaded, for log lines
 
     async def execute(self) -> StageResult | None:
@@ -48,20 +47,12 @@ class JobRunner:
         cancelled or claimed again), so nothing ran.
         """
         stage_class = WORKERS[JobStage(self.stage)]
-        self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
-        try:
-            job = await self._claimed_job()
-            if job is None:
-                return None
-            if blocked := await stage_class.precheck(self.settings, job):
-                return blocked
-            return await task_runner.run(stage_class.pool, self._run_stage, stage_class)
-        finally:
-            self._heartbeat_task.cancel()
-            try:
-                await self._heartbeat_task
-            except asyncio.CancelledError:
-                pass
+        job = await self._claimed_job()
+        if job is None:
+            return None
+        if blocked := await stage_class.precheck(self.settings, job):
+            return blocked
+        return await task_runner.run(stage_class.pool, self._run_stage, stage_class)
 
     async def _claimed_job(self) -> Job | None:
         """The job, if it still waits for this claim."""
@@ -113,26 +104,6 @@ class JobRunner:
         except Exception as exc:
             await self._close_run(stage_run.id, Stage.Status.FAILED, Reason.ERROR, repr(exc))
             raise
-
-    async def _heartbeat_loop(self) -> None:
-        """Update lease periodically."""
-        interval = max(self.settings.stage_lease_seconds // 4, 15)
-        while True:
-            await asyncio.sleep(interval)
-            try:
-                await self._renew_lease()
-            except Exception:
-                logger.warning("Heartbeat failed for job %s", self.label, exc_info=True)
-
-    async def _renew_lease(self) -> None:
-        lease_until = _utcnow() + timedelta(seconds=self.settings.stage_lease_seconds)
-        async with get_session_factory(self.settings)() as session:
-            await session.execute(
-                update(Job)
-                .where(Job.id == self.job_id, Job.worker_token == self.worker_token)
-                .values(lease_expires_at=lease_until, updated_at=_utcnow())
-            )
-            await session.commit()
 
     async def _close_run(
         self, run_id: str, status: Stage.Status, reason: Reason | None, detail: str

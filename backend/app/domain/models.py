@@ -270,4 +270,3 @@ class JobConfigSnapshot(BaseModel):
     temporary_directory: str
     completed_directory: str
     retry_limit: int
-    stage_lease_seconds: int

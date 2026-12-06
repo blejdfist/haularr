@@ -4577,17 +4577,6 @@
               }
             ],
             "title": "Retry Limit"
-          },
-          "stage_lease_seconds": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Stage Lease Seconds"
           }
         },
         "type": "object",
@@ -4618,10 +4607,6 @@
           "retry_limit": {
             "type": "integer",
             "title": "Retry Limit"
-          },
-          "stage_lease_seconds": {
-            "type": "integer",
-            "title": "Stage Lease Seconds"
           }
         },
         "type": "object",
@@ -4631,8 +4616,7 @@
           "max_concurrent_simple_tasks",
           "completed_history_days",
           "discovery_interval_seconds",
-          "retry_limit",
-          "stage_lease_seconds"
+          "retry_limit"
         ],
         "title": "SettingsResponse"
       },
