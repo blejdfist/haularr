@@ -1,11 +1,13 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { base } from '$app/paths';
   import { Alert } from 'flowbite-svelte';
   import { SearchOutline } from 'flowbite-svelte-icons';
   import { sdk } from '$lib/api/client';
-  import type { DashboardResponse, JobResponse } from '$lib/api/gen';
+  import type { JobResponse } from '$lib/api/gen';
+  import { dashboard, refreshDashboard } from '$lib/dashboard.svelte';
   import { STATUS_GROUPS, jobIcon, ago, groupCount as sum } from '$lib/status';
   import { subscribe, coalesce } from '$lib/live';
   import type { JobChangeResponse } from '$lib/api/gen';
@@ -33,7 +35,7 @@
   });
 
   let jobs = $state<JobResponse[]>([]);
-  let dash = $state<DashboardResponse | null>(null);
+  const dash = $derived(dashboard.data);
   let error = $state('');
   let search = $state('');
   let progress = $state<Record<string, { stage: string; pct: number }>>({});
@@ -83,12 +85,8 @@
   async function load() {
     const f = filter;
     try {
-      const [d, list] = await Promise.all([
-        sdk.dashboard.get(),
-        sdk.jobs.list({ limit: 100, ...(f !== 'all' && { status: STATUS_GROUPS[f].join(',') }) }),
-      ]);
+      const list = await sdk.jobs.list({ limit: 100, ...(f !== 'all' && { status: STATUS_GROUPS[f].join(',') }) });
       if (f !== filter) return; // filter changed while loading
-      dash = d;
       // A scan re-asks the library for jobs blocked as "Not in library"; show them unchanged
       // meanwhile, so the row does not lose its reason line and jump.
       const held = new Map(jobs.filter((j) => j.status === 'blocked' && j.reason === 'not_in_library').map((j) => [j.id, j]));
@@ -109,7 +107,12 @@
     load();
   });
 
-  const refetch = coalesce(load);
+  const refetch = coalesce(load, 300);
+
+  // Coming back to the page: the layout kept the numbers, but a scan may have changed source health.
+  onMount(() => {
+    if (dashboard.data) refreshDashboard();
+  });
 
   // Job change stream. Refetch on (re)connect, so changes missed while disconnected show up.
   $effect(() =>

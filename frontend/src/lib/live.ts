@@ -112,11 +112,15 @@ export function subscribe(path: string, handlers: Handlers): () => void {
   };
 }
 
-/** Run `fn` now, or once more after the current run if called while one is in flight. */
-export function coalesce(fn: () => Promise<unknown>): () => void {
+/**
+ * Run `fn`, or once more after the current run if called while one is in flight. With `wait`, calls
+ * within that many ms of each other (a burst of events) become one run.
+ */
+export function coalesce(fn: () => Promise<unknown>, wait = 0): () => void {
   let running = false;
   let again = false;
-  return async () => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const run = async () => {
     if (running) {
       again = true;
       return;
@@ -130,5 +134,10 @@ export function coalesce(fn: () => Promise<unknown>): () => void {
     } finally {
       running = false;
     }
+  };
+  return () => {
+    if (!wait) return void run();
+    clearTimeout(timer);
+    timer = setTimeout(run, wait);
   };
 }

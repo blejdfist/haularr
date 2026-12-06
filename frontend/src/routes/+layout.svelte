@@ -3,9 +3,10 @@
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { base } from '$app/paths';
-  import { sdk, getAuthToken, setAuthToken } from '$lib/api/client';
+  import { getAuthToken, setAuthToken } from '$lib/api/client';
+  import { dashboard, refreshDashboard } from '$lib/dashboard.svelte';
   import { groupCount } from '$lib/status';
-  import { subscribe, coalesce } from '$lib/live';
+  import { subscribe } from '$lib/live';
   import type { JobChangeResponse } from '$lib/api/gen';
   import logo from '$lib/assets/logo.png?enhanced';
   import {
@@ -67,29 +68,22 @@
 
   // Job counts for the menu, so running and failed work shows from any page. Refetched when a
   // job's status or stage changes; progress ticks alone don't change the counts.
-  let by = $state<Record<string, number>>({});
+  const by = $derived(dashboard.data?.jobs.by_status ?? {});
   const active = $derived(groupCount(by, 'active'));
   const failed = $derived(groupCount(by, 'failed'));
 
   $effect(() => {
     if (onLogin || !getAuthToken()) return;
     const seen = new Map<string, string>();
-    const refetch = coalesce(async () => {
-      try {
-        by = (await sdk.dashboard.get()).jobs.by_status;
-      } catch {
-        /* counts are a hint; the pages show their own errors */
-      }
-    });
     return subscribe('/events/jobs', {
       open: () => {
-        refetch();
+        refreshDashboard();
       },
       message: (e: JobChangeResponse) => {
         const k = `${e.status}|${e.stage}`;
         if (seen.get(e.id) !== k) {
           seen.set(e.id, k);
-          refetch();
+          refreshDashboard();
         }
       },
     });
