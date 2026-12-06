@@ -41,10 +41,17 @@ from app.task_runner import pools, runner
 
 logger = logging.getLogger(__name__)
 
-# ponytail: one 4 MB read at a time keeps progress and cancel responsive on slow links; on a
-# fast link 8 MB reads were ~15% quicker. Size the chunk from measured speed if it matters.
-READ_CHUNK = 4 * 1024 * 1024
+# ponytail: fixed window of reads per round, progress and cancel checked between rounds; a
+# sliding window would avoid the stall at each round's end.
+READ_CHUNK = 2 * 1024 * 1024
+PARALLEL_READS = 16
+# The default 2 MB SSH window caps throughput; measured best at 16 MB against a seedbox.
+SSH_WINDOW = 16 * 1024 * 1024
 READ_TIMEOUT = 300  # seconds for one chunk; keepalives catch a dead connection sooner
+
+
+async def gather(*reads: Any) -> list[bytes]:
+    return await asyncio.gather(*reads)
 
 
 def load_private_key(private_key: str, passphrase: str = "") -> asyncssh.SSHKey:
@@ -115,6 +122,7 @@ class SFTPAdapter:
                 connect_timeout=self._timeout,
                 login_timeout=self._timeout,
                 keepalive_interval=15,
+                window=SSH_WINDOW,
             )
         except asyncssh.HostKeyNotVerifiable as exc:
             if not saved or self.host_fingerprint == saved:
@@ -233,16 +241,23 @@ class SFTPAdapter:
                 remote = run(sftp.open(remote_path, "rb"))
                 with open(destination_part_path, mode) as f:
                     while bytes_transferred < total_size:
-                        want = min(READ_CHUNK, total_size - bytes_transferred)
-                        data = run(
-                            asyncio.wait_for(remote.read(want, bytes_transferred), READ_TIMEOUT)
-                        )
-                        if not data:
-                            raise OSError(
-                                f"Remote file ended at {bytes_transferred} of {total_size} bytes"
-                            )
-                        f.write(data)
-                        bytes_transferred += len(data)
+                        # One read waits a round trip per packet; several at once keep the
+                        # link full.
+                        reads = []
+                        for i in range(PARALLEL_READS):
+                            offset = bytes_transferred + i * READ_CHUNK
+                            if offset >= total_size:
+                                break
+                            reads.append(remote.read(min(READ_CHUNK, total_size - offset), offset))
+                        chunks = run(asyncio.wait_for(gather(*reads), READ_TIMEOUT))
+                        for data in chunks:
+                            f.write(data)
+                            bytes_transferred += len(data)
+                            if len(data) < READ_CHUNK and bytes_transferred < total_size:
+                                raise OSError(
+                                    f"Remote file ended at {bytes_transferred} of "
+                                    f"{total_size} bytes"
+                                )
                         yield bytes_transferred, total_size
                 run(remote.close())
 
