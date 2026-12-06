@@ -11,7 +11,7 @@
   const cards = $derived(
     health
       ? [
-          { label: 'Version', value: health.version },
+          { label: 'Version', value: health.version, wrap: true },
           { label: 'Status', value: health.status === 'healthy' ? 'Healthy' : 'Degraded', ok: health.status === 'healthy' },
           { label: 'Database', value: health.database === 'ok' ? 'OK' : 'Error', ok: health.database === 'ok' },
         ]
@@ -41,15 +41,15 @@
   {:else if !health}
     <Spinner />
   {:else}
-    <dl class="grid divide-y divide-gray-200 rounded-lg border border-gray-200 bg-white shadow-xs sm:grid-cols-3 sm:divide-x sm:divide-y-0 dark:divide-gray-700 dark:border-gray-700 dark:bg-gray-800">
+    <dl class="grid divide-y divide-gray-200 rounded-lg border border-gray-200 bg-white shadow-xs sm:grid-cols-[minmax(33.333%,max-content)_1fr_1fr] sm:divide-x sm:divide-y-0 dark:divide-gray-700 dark:border-gray-700 dark:bg-gray-800">
       {#each cards as c}
-        <div class="px-4 py-3">
+        <div class="min-w-0 px-4 py-3">
           <dt class="text-sm text-gray-500 dark:text-gray-400">{c.label}</dt>
-          <dd class="mt-1 flex items-center gap-2 text-lg font-semibold tabular-nums text-gray-900 dark:text-white">
+          <dd class="mt-1 flex items-center gap-2 font-semibold tabular-nums text-gray-900 dark:text-white text-lg" title={c.value}>
             {#if c.ok !== undefined}
               <span aria-hidden="true" class="h-2.5 w-2.5 shrink-0 rounded-full {c.ok ? 'bg-green-500' : 'bg-red-500'}"></span>
             {/if}
-            {c.value}
+            <span class={c.wrap ? 'min-w-0 break-all' : 'whitespace-nowrap'}>{c.value}</span>
           </dd>
         </div>
       {/each}
