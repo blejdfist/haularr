@@ -89,8 +89,11 @@
       ]);
       if (f !== filter) return; // filter changed while loading
       dash = d;
-      jobs = list.items;
-      for (const j of jobs) seen.set(j.id, key(j));
+      // A scan re-asks the library for jobs blocked as "Not in library"; show them unchanged
+      // meanwhile, so the row does not lose its reason line and jump.
+      const held = new Map(jobs.filter((j) => j.status === 'blocked' && j.reason === 'not_in_library').map((j) => [j.id, j]));
+      jobs = list.items.map((j) => (j.stage === 'check_library' && ['queued', 'waiting', 'running'].includes(j.status) ? (held.get(j.id) ?? j) : j));
+      for (const j of list.items) seen.set(j.id, key(j));
       error = '';
     } catch (e: any) {
       error = e.message;
