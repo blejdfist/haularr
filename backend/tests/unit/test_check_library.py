@@ -9,6 +9,7 @@ import pytest
 import respx
 from app.database.models import Job, LibraryInstance, SourceLabelRule, StageRun
 from app.database.session import get_engine, get_session_factory
+from app.domain.pipeline import build_pipeline
 from app.jobs.stages.base import Stage
 from sqlalchemy import select
 
@@ -34,6 +35,7 @@ async def _gated_job(settings, automatic=True) -> str:
     async with get_session_factory(settings)() as session:
         job = await session.get_one(Job, job_id)
         job.stage = "check_library"
+        job.config_snapshot_json = {**job.config_snapshot_json, "stages": build_pipeline("lib")}
         (await session.get_one(SourceLabelRule, job.rule_id)).automatic_processing = automatic
         await session.commit()
     return job_id

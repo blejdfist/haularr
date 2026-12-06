@@ -1212,7 +1212,7 @@
           "jobs"
         ],
         "summary": "Pause Job",
-        "description": "Pause a job; the scheduler skips it until resumed.",
+        "description": "Pause a job, stopping its running stage; the scheduler skips it until resumed.",
         "operationId": "jobs.pause",
         "security": [
           {
@@ -3237,6 +3237,13 @@
             ],
             "title": "Library Name"
           },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/JobStage"
+            },
+            "type": "array",
+            "title": "Stages"
+          },
           "stage_runs": {
             "items": {
               "$ref": "#/components/schemas/StageRunResponse"
@@ -3282,6 +3289,7 @@
           "source_name",
           "label",
           "library_name",
+          "stages",
           "stage_runs",
           "files",
           "events"
@@ -3572,6 +3580,13 @@
               }
             ],
             "title": "Library Name"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/JobStage"
+            },
+            "type": "array",
+            "title": "Stages"
           }
         },
         "type": "object",
@@ -3596,7 +3611,8 @@
           "download_bytes_done",
           "source_name",
           "label",
-          "library_name"
+          "library_name",
+          "stages"
         ],
         "title": "JobResponse"
       },

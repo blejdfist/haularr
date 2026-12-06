@@ -17,8 +17,8 @@ from app.database.models import Job, StageRun
 from app.database.repositories import JobRepository
 from app.database.session import get_session_factory
 from app.domain.models import JobStage, JobStatus, Reason
-from app.jobs.pipeline import WORKERS
 from app.jobs.stages.base import Stage, StageResult
+from app.jobs.workers import WORKERS
 from app.logging_buffer import job_name
 from app.settings import Settings
 from app.task_runner import runner as task_runner

@@ -24,6 +24,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON, DateTime
 
 from app.domain.models import JobStage, JobStatus, Reason
+from app.domain.pipeline import build_pipeline
 
 
 def _utcnow() -> datetime:
@@ -365,6 +366,20 @@ class Job(Base):
         self.reason = reason
         self.reason_detail = detail or None
         self.next_run_at = retry_at
+
+    @property
+    def stages(self) -> list[JobStage]:
+        """The stages this job goes through, fixed when it was created."""
+        snapshot = self.config_snapshot_json or {}
+        stages = snapshot.get("stages") or build_pipeline(snapshot.get("library_instance_id"))
+        return [JobStage(s) for s in stages]
+
+    @property
+    def next_stage(self) -> JobStage | None:
+        """The stage after the current one, or None at the end."""
+        stages = self.stages
+        following = stages.index(JobStage(self.stage)) + 1
+        return stages[following] if following < len(stages) else None
 
     @hybrid_property
     def downloading(self) -> bool:

@@ -53,6 +53,7 @@ class JobResponse(BaseModel):
     source_name: str | None
     label: str | None
     library_name: str | None
+    stages: list[JobStage]
 
 
 class JobListResponse(BaseModel):
@@ -296,14 +297,16 @@ async def restart_job(job_id: str, session: SessionDep):
     from sqlalchemy import delete, update
 
     from app.database.models import JobFile, StageRun
-    from app.services.jobs import initial_stage, stage_after_download, start_download_run
+    from app.domain.pipeline import build_pipeline
+    from app.services.jobs import initial_stage, start_download_run
 
     repo = JobRepository(session)
     job = await _get_job(repo, job_id)
     await _require_on_source(repo, job)
     item = await session.get(SourceItem, job.source_item_id)
-    library_id = job.config_snapshot_json.get("library_instance_id")
-    job.stage = initial_stage(item, library_id) if item else stage_after_download(library_id)
+    stages = build_pipeline(job.config_snapshot_json.get("library_instance_id"))
+    job.config_snapshot_json = {**job.config_snapshot_json, "stages": stages}
+    job.stage = initial_stage(item, stages)
     make_ready(job)
     job.attempts = 0
     job.ended_at = job.worker_token = job.lease_expires_at = None
@@ -414,6 +417,8 @@ async def retry_import(job_id: str, session: SessionDep):
     repo = JobRepository(session)
     job = await _get_job(repo, job_id)
     await _require_on_source(repo, job)
+    if JobStage.IMPORT not in job.stages:
+        raise HTTPException(status_code=409, detail="Job has no library to import into")
     job.stage = JobStage.INSPECT_IMPORT
     job.set_status(JobStatus.QUEUED)
     await repo.add_event(
@@ -443,6 +448,7 @@ def _job_to_dict(obj: Any, item: SourceItem | None) -> dict:
         "rule_id": obj.rule_id,
         "status": obj.status,
         "stage": obj.stage,
+        "stages": obj.stages,
         "downloading": obj.downloading,
         "source_removed": bool(item and item.removed_at),
         "attempts": obj.attempts,

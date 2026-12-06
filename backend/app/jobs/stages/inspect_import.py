@@ -13,9 +13,7 @@ from app.jobs.stages.helpers import expected_match, library_adapter, library_rea
 
 class InspectImportStage(Stage):
     async def run(self) -> StageResult:
-        library_id = self.job.config_snapshot_json.get("library_instance_id")
-        if not library_id:
-            return StageResult(Stage.Status.SKIPPED)
+        library_id = self.job.config_snapshot_json["library_instance_id"]
         async with get_session_factory(self.settings)() as session:
             library = await LibraryRepository(session).get(library_id)
             if not library:

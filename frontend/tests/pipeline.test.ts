@@ -10,7 +10,7 @@ describe('jobSteps', () => {
     expect(PHASES.map((p) => p.label)).toEqual(['Download', 'Library', 'Transfer', 'Verify', 'Unpack', 'Import', 'Finish']);
   });
   it('has no library or import step when the tag has no library', () => {
-    const steps = jobSteps({ status: 'running', stage: 'transfer', library_name: null });
+    const steps = jobSteps({ status: 'running', stage: 'transfer', stages: ['source_download', 'transfer', 'verify', 'extract', 'move', 'cleanup'] });
     expect(steps.map((x) => x.label)).toEqual(['Download', 'Transfer', 'Verify', 'Unpack', 'Finish']);
     expect(steps[1].state).toBe('active');
   });

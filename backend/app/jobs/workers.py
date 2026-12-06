@@ -1,4 +1,4 @@
-"""Every stage, in the order a job goes through them, and the class that runs it."""
+"""The class that runs each stage. The order is the job's own list, see domain/pipeline.py."""
 
 from __future__ import annotations
 
@@ -13,8 +13,8 @@ from app.jobs.stages.move import MoveStage
 from app.jobs.stages.transfer import TransferStage
 from app.jobs.stages.verify import VerifyStage
 
-PIPELINE: dict[JobStage, type[Stage] | None] = {
-    JobStage.SOURCE_DOWNLOAD: None,  # no worker: discovery moves the job on
+# No worker for source_download: discovery moves the job on
+WORKERS: dict[JobStage, type[Stage]] = {
     JobStage.CHECK_LIBRARY: CheckLibraryStage,
     JobStage.TRANSFER: TransferStage,
     JobStage.VERIFY: VerifyStage,
@@ -24,13 +24,3 @@ PIPELINE: dict[JobStage, type[Stage] | None] = {
     JobStage.IMPORT: ImportStage,
     JobStage.CLEANUP: CleanupStage,
 }
-
-# The stages the scheduler claims jobs for
-WORKERS: dict[JobStage, type[Stage]] = {stage: cls for stage, cls in PIPELINE.items() if cls}
-
-
-def next_stage(stage: JobStage) -> JobStage | None:
-    """The stage after this one, or None if it is the last."""
-    order = list(PIPELINE)
-    following = order.index(stage) + 1
-    return order[following] if following < len(order) else None

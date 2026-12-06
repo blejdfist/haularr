@@ -107,10 +107,10 @@ async def test_lease_expiry_and_recovery(app, settings):
 
 @pytest.mark.asyncio
 async def test_stage_ordering(app):
-    """Stage ordering follows the spec: source_download → check_library → ... → cleanup."""
-    from app.jobs.pipeline import PIPELINE, next_stage
+    """A job with a library goes through every stage; without one it skips the library's."""
+    from app.domain.pipeline import build_pipeline
 
-    assert list(PIPELINE) == [
+    assert build_pipeline("lib") == [
         "source_download",
         "check_library",
         "transfer",
@@ -121,8 +121,14 @@ async def test_stage_ordering(app):
         "import",
         "cleanup",
     ]
-    assert next_stage(JobStage.IMPORT) == JobStage.CLEANUP
-    assert next_stage(JobStage.CLEANUP) is None
+    assert build_pipeline(None) == [
+        "source_download",
+        "transfer",
+        "verify",
+        "extract",
+        "move",
+        "cleanup",
+    ]
 
 
 @pytest.mark.asyncio

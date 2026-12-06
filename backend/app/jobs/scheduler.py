@@ -15,9 +15,9 @@ from typing import Any
 
 from app.database.repositories import JobRepository
 from app.database.session import get_session_factory
-from app.domain.models import JobStage, JobStatus, Reason
-from app.jobs.pipeline import WORKERS, next_stage
+from app.domain.models import JobStatus, Reason
 from app.jobs.stages.base import Stage, StageResult
+from app.jobs.workers import WORKERS
 from app.settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -155,7 +155,7 @@ class JobScheduler:
             job = await repo.get(job_id)
             if not job:
                 return
-            following = next_stage(JobStage(stage))
+            following = job.next_stage
             job.worker_token = job.lease_expires_at = None
             if following is None:
                 # Last stage — mark completed

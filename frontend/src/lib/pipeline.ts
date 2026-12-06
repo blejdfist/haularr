@@ -32,7 +32,7 @@ type JobLike = {
   downloading?: boolean;
   reason?: string | null;
   reason_detail?: string | null;
-  library_name?: string | null; // null: the tag has no library, so no check and no import
+  stages?: string[]; // the backend stages this job goes through; a phase none of them belong to is hidden
 };
 
 /** The line saying why the job is stuck. */
@@ -51,7 +51,7 @@ export function detailFor(job: JobLike): string | undefined {
 
 export function jobSteps(job: JobLike, progress?: number): Step[] {
   const state = job.downloading ? 'active' : STATE[job.status];
-  const phases = job.library_name === null ? PHASES.filter((p) => p.key !== 'library' && p.key !== 'import') : PHASES;
+  const phases = job.stages ? PHASES.filter((p) => p.stages.some((s) => job.stages!.includes(s))) : PHASES;
   const cur = Math.max(0, phases.findIndex((p) => p.stages.includes(job.stage)));
   return phases.map((p, i): Step => {
     const base = { key: p.key, label: p.label };

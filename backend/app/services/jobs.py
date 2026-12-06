@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.models import Job, SourceItem, SourceLabelRule, StageRun
 from app.database.repositories import JobRepository, SourceRepository
 from app.domain.models import JobStage, JobStatus, Reason, RemoteFileDTO, SourceStatus
+from app.domain.pipeline import build_pipeline
 from app.jobs.stages.base import Stage
 from app.logging_buffer import named
 from app.settings import Settings
@@ -39,16 +40,9 @@ def item_complete(item: SourceItem) -> bool:
     )
 
 
-def stage_after_download(library_instance_id: str | None) -> JobStage:
-    """Without a library there is nothing to ask: the files just go to the tag's folder."""
-    return JobStage.CHECK_LIBRARY if library_instance_id else JobStage.TRANSFER
-
-
-def initial_stage(item: SourceItem, library_instance_id: str | None) -> JobStage:
-    """The stage a new or restarted job starts at."""
-    if not item_complete(item):
-        return JobStage.SOURCE_DOWNLOAD
-    return stage_after_download(library_instance_id)
+def initial_stage(item: SourceItem | None, stages: list[JobStage]) -> JobStage:
+    """The stage a new or restarted job starts at: past the download if the seedbox is done."""
+    return stages[0] if item and not item_complete(item) else stages[1]
 
 
 def make_ready(job: Job) -> None:
@@ -100,8 +94,9 @@ async def create_job(
         "stage_lease_seconds": settings.stage_lease_seconds,
         "title": item.title,
         "approved": approved,
+        "stages": build_pipeline(rule.library_instance_id),
     }
-    stage = initial_stage(item, rule.library_instance_id)
+    stage = initial_stage(item, config_snapshot["stages"])
     job_repo = JobRepository(session)
     job = await job_repo.create(
         source_item_id=item.id,
@@ -157,7 +152,7 @@ async def update_download(
     if item_complete(item):
         run.status = Stage.Status.SUCCEEDED
         run.ended_at = _utcnow()
-        job.stage = stage_after_download(job.config_snapshot_json.get("library_instance_id"))
+        job.stage = job.next_stage or job.stage
         job.set_status(JobStatus.QUEUED)
         await JobRepository(session).add_event(
             job_id=job.id,
