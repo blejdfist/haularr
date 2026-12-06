@@ -7,9 +7,10 @@ from datetime import UTC
 import httpx
 import pytest
 import respx
-from app.database.models import Job, LibraryInstance, SourceLabelRule
+from app.database.models import Job, LibraryInstance, SourceLabelRule, StageRun
 from app.database.session import get_engine, get_session_factory
 from app.jobs.stages.base import Stage
+from sqlalchemy import select
 
 from tests.unit.test_waiting_fetch import _get, _job
 
@@ -28,12 +29,11 @@ def verdict(monkeypatch):
     return box
 
 
-async def _gated_job(settings, automatic=True, approved=False) -> str:
+async def _gated_job(settings, automatic=True) -> str:
     _, job_id = await _job(settings)
     async with get_session_factory(settings)() as session:
         job = await session.get_one(Job, job_id)
         job.stage = "check_library"
-        job.config_snapshot_json = {**job.config_snapshot_json, "approved": approved}
         (await session.get_one(SourceLabelRule, job.rule_id)).automatic_processing = automatic
         await session.commit()
     return job_id
@@ -87,7 +87,7 @@ async def test_check_library_ignores_the_manual_rule(app, settings, verdict):
     assert (job.status, job.stage) == ("queued", "transfer")
 
 
-async def test_transfer_waits_for_the_user_on_a_manual_rule(app, settings):
+async def test_transfer_waits_for_the_user_before_it_runs(app, settings):
     from app.jobs.scheduler import JobScheduler
 
     job_id = await _gated_job(settings, automatic=False)
@@ -97,6 +97,9 @@ async def test_transfer_waits_for_the_user_on_a_manual_rule(app, settings):
     await JobScheduler(settings)._run_job(job_id, "transfer", "tok")
     job = await _get(settings, job_id)
     assert (job.status, job.stage, job.reason) == ("blocked", "transfer", "approval")
+    async with get_session_factory(settings)() as session:
+        runs = (await session.scalars(select(StageRun).where(StageRun.job_id == job_id))).all()
+    assert runs == []  # it never took a slot
 
 
 async def test_approve_requeues_waiting_job(auth_client, settings):

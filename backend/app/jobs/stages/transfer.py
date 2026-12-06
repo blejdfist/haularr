@@ -14,6 +14,7 @@ from sqlalchemy import select, update
 from app.adapters import sources, transfers
 from app.adapters.transfers.sftp import HostKeyChanged
 from app.database.models import (
+    Job,
     JobFile,
     SourceInstance,
     SourceItem,
@@ -33,6 +34,7 @@ from app.jobs.stages.helpers import temporary_dir
 from app.processing.cleanup import sanitize_dirname
 from app.processing.publication import long_path
 from app.security import decrypt_secret, get_or_create_master_key
+from app.settings import Settings
 from app.task_runner import pools
 
 logger = logging.getLogger(__name__)
@@ -56,8 +58,6 @@ class TransferStage(Stage):
         return sum(f.size_bytes for f in self.manifest)
 
     async def run(self) -> StageResult:
-        if await self.waits_for_user():
-            return StageResult(Stage.Status.BLOCKED, Reason.APPROVAL, "Waiting for you to start it")
         transfer_id = self.job.config_snapshot_json.get("transfer_id")
         if not transfer_id:
             # Snapshot may predate the fetch config; resolve it live like discovery does
@@ -86,15 +86,16 @@ class TransferStage(Stage):
                 return failure
         return StageResult(Stage.Status.SUCCEEDED)
 
-    async def waits_for_user(self) -> bool:
+    @classmethod
+    async def precheck(cls, settings: Settings, job: Job) -> StageResult | None:
         """The tag doesn't download on its own and nobody has started this job yet."""
-        if self.job.config_snapshot_json.get("approved"):
-            return False
-        async with get_session_factory(self.settings)() as session:
-            rule = (
-                await session.get(SourceLabelRule, self.job.rule_id) if self.job.rule_id else None
-            )
-        return bool(rule) and not rule.automatic_processing
+        if job.config_snapshot_json.get("approved") or not job.rule_id:
+            return None
+        async with get_session_factory(settings)() as session:
+            rule = await session.get(SourceLabelRule, job.rule_id)
+        if rule and not rule.automatic_processing:
+            return StageResult(Stage.Status.BLOCKED, Reason.APPROVAL, "Waiting for you to start it")
+        return None
 
     async def live_transfer_id(self) -> str | None:
         async with get_session_factory(self.settings)() as session:

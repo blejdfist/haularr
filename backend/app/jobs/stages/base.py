@@ -8,7 +8,7 @@ from typing import Any, ClassVar
 
 from sqlalchemy import update
 
-from app.database.models import StageRun
+from app.database.models import Job, StageRun
 from app.database.session import get_session_factory
 from app.domain.models import Reason
 from app.settings import Settings
@@ -46,6 +46,12 @@ class Stage:
         self.settings = settings
         self.job = job
         self.run_id = run_id
+
+    @classmethod
+    async def precheck(cls, settings: Settings, job: Job) -> StageResult | None:
+        """A result to give the job instead of running the stage, asked before it takes a slot
+        of the pool; None to go on."""
+        return None
 
     async def run(self) -> StageResult:
         raise NotImplementedError

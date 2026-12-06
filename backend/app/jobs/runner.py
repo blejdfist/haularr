@@ -50,6 +50,11 @@ class JobRunner:
         stage_class = WORKERS[JobStage(self.stage)]
         self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
         try:
+            job = await self._claimed_job()
+            if job is None:
+                return None
+            if blocked := await stage_class.precheck(self.settings, job):
+                return blocked
             return await task_runner.run(stage_class.pool, self._run_stage, stage_class)
         finally:
             self._heartbeat_task.cancel()
@@ -57,6 +62,14 @@ class JobRunner:
                 await self._heartbeat_task
             except asyncio.CancelledError:
                 pass
+
+    async def _claimed_job(self) -> Job | None:
+        """The job, if it still waits for this claim."""
+        async with get_session_factory(self.settings)() as session:
+            job = await JobRepository(session).get(self.job_id)
+        if job and (job.status, job.worker_token) == (JobStatus.WAITING, self.worker_token):
+            return job
+        return None
 
     async def _run_stage(self, stage_class: type[Stage]) -> StageResult | None:
         """Mark the waiting job running and run the stage, recording the run."""
