@@ -103,10 +103,22 @@ async def test_key_login(server):
 async def test_download_resumes_from_part_file(server, tmp_path):
     part = tmp_path / "f.part"
     part.write_bytes(DATA[:1000])
-    r = await run(server.adapter().transfer_file, FILE, "/dl", str(part), resume_offset=1000)
+    adapter = server.adapter()
+    r = await run(adapter.transfer_file, FILE, "/dl", str(part), resume_offset=1000)
+    await asyncio.to_thread(adapter.close)
     assert r.success is True, r.error
     assert r.bytes_transferred == len(DATA) - 1000
     assert part.read_bytes() == DATA
+
+
+async def test_files_share_one_connection(server, tmp_path):
+    adapter = server.adapter()
+    results = [
+        await run(adapter.transfer_file, FILE, "/dl", str(tmp_path / f"{i}.part")) for i in range(3)
+    ]
+    await asyncio.to_thread(adapter.close)
+    assert all(r.success for r in results)
+    assert server.passwords == ["pw"]
 
 
 async def test_inspect_lists_only_present_files(server):

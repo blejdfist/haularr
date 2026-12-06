@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -52,6 +53,8 @@ class TransferStage(Stage):
         self.manifest: list[RemoteFileDTO] = []  # the files the source says the item has
         self.file_ids: dict[str, str] = {}  # remote path -> job_files row
         self.bytes_done = 0  # of the files finished so far
+        self.adapter: Any  # the transfer adapter, while files download
+        self.active: dict[str, int] = {}  # job_files row -> bytes of a file in transfer
 
     @property
     def total_bytes(self) -> int:
@@ -81,9 +84,8 @@ class TransferStage(Stage):
             if waiting:
                 return StageResult(Stage.Status.FAILED, Reason.SOURCE_NOT_READY, waiting)
         await self.list_files()
-        for file in self.manifest:
-            if failure := await self.download(file):
-                return failure
+        if failure := await self.download_all():
+            return failure
         return StageResult(Stage.Status.SUCCEEDED)
 
     @classmethod
@@ -269,6 +271,27 @@ class TransferStage(Stage):
         single = len(self.manifest) == 1 and self.manifest[0].relative_path == self.item.title
         return base if single else base / file.relative_path
 
+    async def download_all(self) -> StageResult | None:
+        """Download every file, as many at once as the adapter allows; the first failure stops the rest."""
+        self.adapter = self.transfer_adapter()  # its connections are reused file to file
+        slots = asyncio.Semaphore(self.adapter.parallel_files)
+
+        async def one(file: RemoteFileDTO) -> StageResult | None:
+            async with slots:
+                return await self.download(file)
+
+        tasks = [asyncio.create_task(one(f)) for f in self.manifest]
+        try:
+            for finished in asyncio.as_completed(tasks):
+                if failure := await finished:
+                    return failure
+            return None
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await asyncio.to_thread(self.adapter.close)
+
     async def download(self, file: RemoteFileDTO) -> StageResult | None:
         """Get one file into the in-progress folder; None once it is there."""
         path = self.local_path(file)
@@ -278,8 +301,12 @@ class TransferStage(Stage):
         # Finished by an earlier attempt (e.g. one that crashed afterwards): don't fetch again.
         if path.exists() and path.stat().st_size == file.size_bytes:
             logger.info("Already downloaded: %s", file.relative_path)
-        elif failure := await self.fetch_file(file, path):
-            return failure
+        else:
+            try:
+                if failure := await self.fetch_file(file, path):
+                    return failure
+            finally:
+                self.active.pop(self.file_ids[file.relative_path], None)
         await self.record_file(file, local_rel)
         return None
 
@@ -305,11 +332,12 @@ class TransferStage(Stage):
 
         async def on_progress(progress: tuple[int, int]) -> None:
             received = progress[0]
-            await self.set_download_bytes(self.bytes_done + received, file_id, received)
+            self.active[file_id] = received
+            total = self.bytes_done + sum(self.active.values())
+            await self.set_download_bytes(total, file_id, received)
 
-        adapter = self.transfer_adapter()
         try:
-            result = await adapter.transfer_file(
+            result = await self.adapter.transfer_file(
                 remote_file=file,
                 remote_base_path=self.item.remote_path,
                 destination_part_path=part_path,

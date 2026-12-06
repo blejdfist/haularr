@@ -133,3 +133,16 @@ def test_failed_quit_still_closes_the_socket():
 
     assert _adapter(DeadFTP).test_connection.inline()["ok"]
     assert closed == [True]
+
+
+def test_connection_is_kept_for_the_next_file(tmp_path):
+    connects = []
+
+    def connect():
+        connects.append(1)
+        return FakeFTP()
+
+    adapter = _adapter(connect)
+    for name in ("a", "b"):
+        adapter.transfer_file.inline(FILE, "/remote", str(tmp_path / f"{name}.part"))
+    assert len(connects) == 1

@@ -69,6 +69,8 @@ class HostKeyChanged(ConnectionError):
 class SFTPAdapter:
     """SFTP transfer adapter using asyncssh."""
 
+    parallel_files = 1  # the files share one connection, driven by one task thread at a time
+
     def __init__(
         self,
         transfer_id: str,
@@ -92,6 +94,9 @@ class SFTPAdapter:
         self._saved_fingerprint = host_fingerprint
         # The server's fingerprint; after a connect, what it actually presented
         self.host_fingerprint = host_fingerprint
+        self._loop: asyncio.AbstractEventLoop | None = None  # of the shared connection
+        self._conn: asyncssh.SSHClientConnection | None = None
+        self._sftp: asyncssh.SFTPClient | None = None
 
     async def _connect(self) -> asyncssh.SSHClientConnection:
         adapter = self
@@ -148,6 +153,28 @@ class SFTPAdapter:
                     run(conn.wait_closed())
         finally:
             loop.close()
+
+    def _shared(self) -> tuple[Callable[..., Any], asyncssh.SFTPClient]:
+        """The connection the files of a job share, made on first use. Its loop is driven by
+        whichever task thread transfers, one at a time (parallel_files = 1)."""
+        if self._loop is None:
+            self._loop = asyncio.new_event_loop()
+        run = self._loop.run_until_complete
+        if self._conn is None or self._sftp is None:
+            self._conn = run(self._connect())
+            self._sftp = run(self._conn.start_sftp_client())
+        return run, self._sftp
+
+    def close(self) -> None:
+        """Close the shared connection; not from a thread whose loop is running."""
+        if self._loop is None:
+            return
+        if self._conn:
+            self._conn.close()
+            with contextlib.suppress(Exception):
+                self._loop.run_until_complete(self._conn.wait_closed())
+        self._loop.close()
+        self._loop = self._conn = self._sftp = None
 
     @runner.task(pool=pools.simple)
     def test_connection(self) -> dict:
@@ -220,25 +247,26 @@ class SFTPAdapter:
         bytes_transferred = resume_offset
 
         try:
-            with self._session() as (run, sftp):
-                # Ensure parent dir exists locally
-                os.makedirs(os.path.dirname(destination_part_path), exist_ok=True)
+            run, sftp = self._shared()
+            # Ensure parent dir exists locally
+            os.makedirs(os.path.dirname(destination_part_path), exist_ok=True)
 
-                # Check resume: validate local .part size
-                if resume_offset > 0 and os.path.exists(destination_part_path):
-                    local_size = os.path.getsize(destination_part_path)
-                    if local_size != resume_offset:
-                        logger.warning(
-                            "Resume offset mismatch: expected %d, local %d — restarting",
-                            resume_offset,
-                            local_size,
-                        )
-                        resume_offset = 0
-                        bytes_transferred = 0
+            # Check resume: validate local .part size
+            if resume_offset > 0 and os.path.exists(destination_part_path):
+                local_size = os.path.getsize(destination_part_path)
+                if local_size != resume_offset:
+                    logger.warning(
+                        "Resume offset mismatch: expected %d, local %d — restarting",
+                        resume_offset,
+                        local_size,
+                    )
+                    resume_offset = 0
+                    bytes_transferred = 0
 
-                mode = "ab" if resume_offset > 0 else "wb"
+            mode = "ab" if resume_offset > 0 else "wb"
 
-                remote = run(sftp.open(remote_path, "rb"))
+            remote = run(sftp.open(remote_path, "rb"))
+            try:
                 with open(destination_part_path, mode) as f:
                     while bytes_transferred < total_size:
                         # One read waits a round trip per packet; several at once keep the
@@ -259,14 +287,18 @@ class SFTPAdapter:
                                     f"{total_size} bytes"
                                 )
                         yield bytes_transferred, total_size
-                run(remote.close())
+            finally:
+                # The connection outlives the file; a dead one fails here, and the error
+                # that got us here is the one to report.
+                with contextlib.suppress(Exception):
+                    run(remote.close())
 
-                return TransferResult(
-                    success=True,
-                    bytes_transferred=bytes_transferred - resume_offset,
-                    resumed_from=resume_offset,
-                    endpoint_name=self._host,
-                )
+            return TransferResult(
+                success=True,
+                bytes_transferred=bytes_transferred - resume_offset,
+                resumed_from=resume_offset,
+                endpoint_name=self._host,
+            )
         except Exception as exc:
             error = str(exc) or type(exc).__name__  # a TimeoutError has no message
             logger.error("SFTP transfer failed for %s: %s", remote_path, error)

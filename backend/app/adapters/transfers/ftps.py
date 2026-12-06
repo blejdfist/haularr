@@ -20,6 +20,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import queue
 import ssl
 from collections.abc import Generator
 from datetime import UTC, datetime
@@ -39,6 +40,9 @@ logger = logging.getLogger(__name__)
 
 class FTPSAdapter:
     """Explicit FTPS transfer adapter using stdlib ftplib."""
+
+    # A connection carries one file at a time, so files in parallel need a connection each.
+    parallel_files = 4
 
     def __init__(
         self,
@@ -60,6 +64,7 @@ class FTPSAdapter:
         self._passive = passive
         self._timeout = timeout
         self._tls_verify = tls_verify
+        self._idle: queue.LifoQueue[FTP_TLS] = queue.LifoQueue()  # logged in, between files
 
     def _connect(self) -> FTP_TLS:
         """Create and authenticate an FTPS connection (blocking, call from a task)."""
@@ -92,6 +97,44 @@ class FTPSAdapter:
             with contextlib.suppress(Exception):
                 ftp.quit()  # a server dropping on QUIT does not fail the operation
             ftp.close()  # quit() leaves the socket open when it raises
+
+    @contextlib.contextmanager
+    def _borrow(self) -> Generator[FTP_TLS]:
+        """A logged-in connection, kept for the next file when the block ends well. Files
+        in parallel take one each, so they are the connections in use."""
+        ftp = self._idle_connection() or self._connect()
+        try:
+            yield ftp
+        except BaseException:  # a failed or cancelled transfer leaves it mid-command
+            self._drop(ftp)
+            raise
+        self._idle.put(ftp)
+
+    def _idle_connection(self) -> FTP_TLS | None:
+        while True:
+            try:
+                ftp = self._idle.get_nowait()
+            except queue.Empty:
+                return None
+            try:
+                ftp.voidcmd("NOOP")  # the server may have dropped it while idle
+                return ftp
+            except Exception:
+                self._drop(ftp)
+
+    @staticmethod
+    def _drop(ftp: FTP_TLS) -> None:
+        with contextlib.suppress(Exception):
+            ftp.quit()
+        ftp.close()
+
+    def close(self) -> None:
+        """Close the connections kept between files."""
+        while True:
+            try:
+                self._drop(self._idle.get_nowait())
+            except queue.Empty:
+                return
 
     @runner.task(pool=pools.simple)
     def test_connection(self) -> dict:
@@ -164,7 +207,7 @@ class FTPSAdapter:
         bytes_transferred = resume_offset
 
         try:
-            with self._session() as ftp:
+            with self._borrow() as ftp:
                 # Ensure parent dir exists locally
                 os.makedirs(os.path.dirname(destination_part_path), exist_ok=True)
 

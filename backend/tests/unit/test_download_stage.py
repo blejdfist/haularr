@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import time
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -218,7 +219,7 @@ async def test_every_expected_file_is_listed_with_its_own_status(stage, settings
     from app.adapters.transfers.ftps import FTPSAdapter
 
     setup, run, _, _, files = stage
-    files.update({"b.mkv": DATA, "c.mkv": DATA})
+    files["b.mkv"] = DATA
     job_id = await setup()
 
     @runner.task(pool=pools.download)
@@ -227,6 +228,7 @@ async def test_every_expected_file_is_listed_with_its_own_status(stage, settings
             Path(destination_part_path).write_bytes(DATA)
             return TransferResult(success=True, bytes_transferred=len(DATA), endpoint_name="h")
         yield 5, len(DATA)
+        time.sleep(0.3)  # a finishes first
         return TransferResult(success=False, bytes_transferred=5, endpoint_name="h", error="boom")
 
     monkeypatch.setattr(FTPSAdapter, "transfer_file", transfer)
@@ -240,7 +242,7 @@ async def test_every_expected_file_is_listed_with_its_own_status(stage, settings
     ] == 5
 
     after = {f.remote_relpath: f.transfer_status for f in await _files(settings, job_id)}
-    assert after == {"a.mkv": "completed", "b.mkv": "failed", "c.mkv": "pending"}
+    assert after == {"a.mkv": "completed", "b.mkv": "failed"}
 
 
 @pytest.mark.asyncio

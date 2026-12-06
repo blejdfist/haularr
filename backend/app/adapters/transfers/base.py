@@ -14,6 +14,7 @@ class TransferAdapter(Protocol):
 
     transfer_id: str
     host_fingerprint: str  # SSH server identity; empty for adapters without one
+    parallel_files: int  # files of a job to transfer at once
 
     def test_connection(self) -> Awaitable[dict]:
         """Test connectivity; return {'ok': True, ...}."""
@@ -40,4 +41,8 @@ class TransferAdapter(Protocol):
 
         The handle's progress is (received, total); its result is a TransferResult.
         """
+        ...
+
+    def close(self) -> None:
+        """Close the connections kept for the transfers."""
         ...
