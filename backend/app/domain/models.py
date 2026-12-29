@@ -142,6 +142,7 @@ class SourceItemDTO(BaseModel):
     remote_base_path: str = ""
     infohash: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
+    files: list[RemoteFileDTO] | None = None  # None when the listing does not include them
 
 
 # ---------------------------------------------------------------------------

@@ -81,6 +81,23 @@ async def test_multi_file_paths_use_the_common_folder(deluge):
     assert [f.relative_path for f in files] == ["e01.mkv", "e02.mkv"]
 
 
+async def test_listing_filters_by_id_and_includes_file_progress(deluge):
+    _, calls = deluge
+    [item] = await adapter().list_items(["a" * 40])
+    assert calls[-1][1][0] == {"id": ["a" * 40]}
+    assert [(f.relative_path, f.done_bytes) for f in item.files] == [
+        ("e01.mkv", 10),
+        ("e02.mkv", 10),
+    ]
+
+
+async def test_torrent_with_odd_file_data_is_still_listed(deluge):
+    results, _ = deluge
+    results["core.get_torrents_status"] = {HASH: torrent(file_progress=[])}
+    [item] = await adapter().list_items()
+    assert item.files is None
+
+
 async def test_single_file_stays_in_the_download_folder(deluge):
     results, _ = deluge
     single = torrent(files=[{"path": "Example.Movie.mkv", "size": 10}])

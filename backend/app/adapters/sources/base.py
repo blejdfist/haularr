@@ -16,8 +16,11 @@ class SourceAdapter(Protocol):
         """Test connectivity; return {'ok': True, 'version': '...', ...}."""
         ...
 
-    async def list_items(self) -> list[SourceItemDTO]:
-        """Return normalized list of all downloads/torrents in this source."""
+    async def list_items(self, ids: list[str] | None = None) -> list[SourceItemDTO]:
+        """Return normalized list of all downloads/torrents in this source.
+
+        ``ids`` asks for only those; a source that cannot filter still returns everything.
+        """
         ...
 
     async def get_item(self, item_key: str) -> SourceItemDTO:

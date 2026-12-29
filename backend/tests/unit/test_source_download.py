@@ -21,11 +21,13 @@ class FakeSource:
         self.items: list[SourceItemDTO] = []
         self.files: list[RemoteFileDTO] = []
         self.fail = False
+        self.asked: list[str] | None = None  # the ids the last scan asked for
 
     async def test_connection(self):
         return {"ok": True}
 
-    async def list_items(self):
+    async def list_items(self, ids=None):
+        self.asked = ids
         if self.fail:
             raise ConnectionError("seedbox down")
         return self.items
@@ -343,6 +345,26 @@ async def test_progress_scan_skips_library(seedbox, settings, monkeypatch):
     p = (await _download_run(settings, job.id)).progress_json
     assert p["bytes_done"] == 700
     assert len(await _jobs(settings)) == 1
+
+
+async def test_progress_scan_asks_only_for_downloading_items(seedbox, settings):
+    from app.services.discovery import DiscoveryService
+
+    fake, scan, _ = seedbox
+    untagged = _dto(label="untagged").model_copy(update={"remote_id": "h2"})
+    fake.items = [_dto(), untagged]
+    await scan()
+    assert fake.asked is None
+    [job] = await _jobs(settings)
+    async with get_session_factory(settings)() as session:
+        source_id = (await session.get_one(SourceItem, job.source_item_id)).source_id
+
+    fake.items = [_dto(done=700)]
+    await DiscoveryService(settings, KEY).run_discovery_for_source(source_id, progress_only=True)
+
+    assert fake.asked == ["h1"]
+    async with get_session_factory(settings)() as session:  # h2 was not listed, not removed
+        assert set(await session.scalars(select(SourceItem.remote_id))) == {"h1", "h2"}
 
 
 async def test_progress_scan_leaves_waiting_library_alone(seedbox, settings):

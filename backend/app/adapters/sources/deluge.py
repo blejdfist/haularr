@@ -20,13 +20,14 @@ logger = logging.getLogger(__name__)
 # One client, so one web session and connection pool, per Deluge across scans and jobs.
 # ponytail: never closed; an edited source leaves its old client idle until restart.
 _clients: dict[tuple[str, str, bool], httpx.AsyncClient] = {}
+_FILE_KEYS = ["files", "file_progress", "file_priorities"]
 _STATUS_KEYS = [
+    *_FILE_KEYS,
     "name",
     "state",
     "is_finished",
     "label",  # from the Label plugin; left out when it is disabled
     "download_location",
-    "files",
     "total_wanted",
     "total_done",
     "download_payload_rate",
@@ -56,6 +57,21 @@ def _root_folder(paths: list[str]) -> str:
     if len(firsts) == 1 and all("/" in path for path in paths):
         return firsts.pop()
     return ""
+
+
+def _remote_files(data: dict) -> list[RemoteFileDTO]:
+    root = _root_folder([f["path"] for f in data["files"]])
+    files = []
+    rows = zip(data["files"], data["file_progress"], data["file_priorities"], strict=True)
+    for entry, progress, priority in rows:
+        size = entry["size"]
+        # Only a finished file counts as complete, however close the fraction gets
+        done = size if progress >= 1 else min(int(size * progress), max(size - 1, 0))
+        if priority == 0:  # skipped: libtorrent may report progress without writing the file
+            done = 0
+        path = entry["path"][len(root) + 1 :] if root else entry["path"]
+        files.append(RemoteFileDTO(relative_path=path, size_bytes=size, done_bytes=done))
+    return files
 
 
 class DelugeAdapter:
@@ -133,10 +149,11 @@ class DelugeAdapter:
         except Exception as exc:
             return {"ok": False, "error": str(exc), "adapter": "deluge"}
 
-    async def list_items(self) -> list[SourceItemDTO]:
-        """List all torrents. Errors propagate so the scan records them."""
+    async def list_items(self, ids: list[str] | None = None) -> list[SourceItemDTO]:
+        """List all torrents, or only ``ids``. Errors propagate so the scan records them."""
         # ponytail: file lists on every scan; fetch them lazily if large libraries make it slow
-        torrents = await self._call("core.get_torrents_status", {}, _STATUS_KEYS)
+        wanted = {} if ids is None else {"id": ids}
+        torrents = await self._call("core.get_torrents_status", wanted, _STATUS_KEYS)
         return [self._to_dto(torrent_id, data) for torrent_id, data in torrents.items()]
 
     def _to_dto(self, torrent_id: str, data: dict) -> SourceItemDTO:
@@ -146,6 +163,10 @@ class DelugeAdapter:
         label = data.get("label")
         message = data.get("message") or ""
         finished = bool(data.get("is_finished"))
+        try:
+            files = _remote_files(data)
+        except (KeyError, TypeError, ValueError):  # one odd torrent must not fail the listing
+            files = None
         return SourceItemDTO(
             remote_id=torrent_id.lower(),
             name=data["name"],
@@ -161,6 +182,7 @@ class DelugeAdapter:
                 "down_rate": data.get("download_payload_rate") or 0,
                 "message": "" if message == "OK" else message,
             },
+            files=files,
         )
 
     async def get_item(self, item_key: str) -> SourceItemDTO:
@@ -171,22 +193,10 @@ class DelugeAdapter:
 
     async def get_files(self, item_key: str) -> list[RemoteFileDTO]:
         """Every file in the torrent with how much of it is downloaded. Errors propagate."""
-        keys = ["files", "file_progress", "file_priorities"]
-        data = await self._call("core.get_torrent_status", item_key, keys)
+        data = await self._call("core.get_torrent_status", item_key, _FILE_KEYS)
         if not data:
             raise KeyError(f"Torrent not found: {item_key}")
-        root = _root_folder([f["path"] for f in data["files"]])
-        files = []
-        rows = zip(data["files"], data["file_progress"], data["file_priorities"], strict=True)
-        for entry, progress, priority in rows:
-            size = entry["size"]
-            # Only a finished file counts as complete, however close the fraction gets
-            done = size if progress >= 1 else min(int(size * progress), max(size - 1, 0))
-            if priority == 0:  # skipped: libtorrent may report progress without writing the file
-                done = 0
-            path = entry["path"][len(root) + 1 :] if root else entry["path"]
-            files.append(RemoteFileDTO(relative_path=path, size_bytes=size, done_bytes=done))
-        return files
+        return _remote_files(data)
 
     async def get_manifest(self, item_key: str) -> list[RemoteFileDTO]:
         """Fully downloaded files only; empty files are left out."""

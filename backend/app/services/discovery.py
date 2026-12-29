@@ -64,8 +64,8 @@ class DiscoveryService:
     ) -> dict[str, int]:
         """Run one discovery cycle for a source.
 
-        ``progress_only``: the fast tick while torrents download. Refreshes downloads and
-        picks up new ones, but leaves the library alone (no classifying, no requeues).
+        ``progress_only``: the fast tick while torrents download. Asks the source for those
+        only, and leaves the library (no classifying, no requeues) and removed items alone.
 
         Returns counts: discovered, new, queued, errors.
         """
@@ -87,6 +87,14 @@ class DiscoveryService:
             label_rules = list(source.label_rules)
             conn_config_raw = dict(source.connection_config_json or {})
             cred_ref = source.credential_ref or ""
+            ids: list[str] | None = None
+            if progress_only:
+                downloading = await session.scalars(
+                    select(SourceItem.remote_id)
+                    .join(Job, Job.source_item_id == SourceItem.id)
+                    .where(SourceItem.source_id == source_id, Job.downloading)
+                )
+                ids = list(downloading)
             await session.commit()
 
         # Build adapter config: non-secret config + decrypted credential
@@ -129,9 +137,9 @@ class DiscoveryService:
             await self._record_scan_error(source_id_copy, exc)
             return counts
 
-        # List all items from source
+        # List the items from source
         try:
-            items_dto = await adapter.list_items()
+            items_dto = await adapter.list_items(ids)
         except Exception as exc:
             logger.warning("Source %s list_items failed: %s", source_label, exc)
             counts["errors"] += 1
@@ -165,7 +173,8 @@ class DiscoveryService:
                 )
                 counts["errors"] += 1
 
-        await self._flag_removed(source_id_copy, {i.remote_id for i in items_dto})
+        if not progress_only:  # a tick may list only part of the source
+            await self._flag_removed(source_id_copy, {i.remote_id for i in items_dto})
 
         # Update source scan timestamps and onboarding
         async with factory() as session:
@@ -276,11 +285,12 @@ class DiscoveryService:
             # A job owns the item from here on: discovery only feeds it (see services/jobs.py)
             active = await job_repo.get_active_for_item(item.id)
             if active and active.stage == JobStage.SOURCE_DOWNLOAD:
-                try:
-                    files = await adapter.get_files(item.remote_id)
-                except Exception as exc:
-                    logger.debug("get_files failed for %s: %s", item.remote_id, exc)
-                    files = None
+                files = item_dto.files
+                if files is None:
+                    try:
+                        files = await adapter.get_files(item.remote_id)
+                    except Exception as exc:
+                        logger.debug("get_files failed for %s: %s", item.remote_id, exc)
                 await update_download(session, active, item, files)
                 await session.commit()
                 return

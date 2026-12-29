@@ -216,8 +216,11 @@ class RtorrentAdapter:
         except Exception as exc:
             return {"ok": False, "error": str(exc), "adapter": "rtorrent"}
 
-    async def list_items(self) -> list[SourceItemDTO]:
-        """List all torrents via d.multicall2. Errors propagate so the scan records them."""
+    async def list_items(self, ids: list[str] | None = None) -> list[SourceItemDTO]:
+        """List all torrents via d.multicall2, which cannot filter by ``ids``.
+
+        Errors propagate so the scan records them.
+        """
         rows = await self._call("d.multicall2", "", "main", *_TORRENT_FIELDS)
 
         items = []
