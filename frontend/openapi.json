@@ -670,7 +670,7 @@
           "sources"
         ],
         "summary": "Delete Label",
-        "description": "Delete a tag rule.",
+        "description": "Delete a tag rule and cancel its unfinished jobs. All its jobs are kept as history.",
         "operationId": "sources.labels.delete",
         "security": [
           {
@@ -1093,6 +1093,24 @@
               ],
               "title": "Source Id"
             }
+          },
+          {
+            "name": "rule_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only jobs created by this tag rule.",
+              "title": "Rule Id"
+            },
+            "description": "Only jobs created by this tag rule."
           },
           {
             "name": "sort",
@@ -3082,7 +3100,14 @@
             "title": "Source Item Id"
           },
           "rule_id": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Rule Id"
           },
           "status": {
@@ -3426,7 +3451,14 @@
             "title": "Source Item Id"
           },
           "rule_id": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Rule Id"
           },
           "status": {

@@ -378,6 +378,7 @@ class JobRepository:
         status: list[str] | None = None,
         stage: str | None = None,
         source_id: str | None = None,
+        rule_id: str | None = None,
         offset: int = 0,
         limit: int = 50,
         sort: str = "newest",
@@ -391,6 +392,8 @@ class JobRepository:
             conditions.append(Job.status.in_(status))
         if stage:
             conditions.append(Job.stage == stage)
+        if rule_id:
+            conditions.append(Job.rule_id == rule_id)
         if source_id:
             query = query.join(SourceItem, Job.source_item_id == SourceItem.id)
             count_query = count_query.join(SourceItem, Job.source_item_id == SourceItem.id)

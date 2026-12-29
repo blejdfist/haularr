@@ -34,6 +34,7 @@ export function listJobs(state: DemoState, q: Query): JobListResponse {
   const statuses = csv(q, 'status');
   const stage = q.get('stage');
   const sourceId = q.get('source_id');
+  const ruleId = q.get('rule_id');
   const itemSource = new Map(state.items.map((i) => [i.id, i.source_id]));
   const attention = q.get('sort') === 'attention';
   const jobs = state.jobs
@@ -41,6 +42,7 @@ export function listJobs(state: DemoState, q: Query): JobListResponse {
       (j) =>
         (!statuses || statuses.includes(j.status)) &&
         (!stage || j.stage === stage) &&
+        (!ruleId || j.rule_id === ruleId) &&
         (!sourceId || itemSource.get(j.source_item_id) === sourceId),
     )
     .sort(

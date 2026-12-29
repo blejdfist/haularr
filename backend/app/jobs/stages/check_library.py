@@ -47,7 +47,8 @@ class CheckLibraryStage(Stage):
         """Classify the release; None when its source item or tag rule is gone."""
         async with get_session_factory(self.settings)() as session:
             item = await session.get(SourceItem, self.job.source_item_id)
-            rule = await session.get(SourceLabelRule, self.job.rule_id)
+            rule_id = self.job.rule_id
+            rule = await session.get(SourceLabelRule, rule_id) if rule_id else None
             if not item or not rule:
                 return None
             library = (

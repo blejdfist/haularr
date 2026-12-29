@@ -305,8 +305,9 @@ class Job(Base):
     source_item_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("source_items.id"), nullable=False
     )
-    rule_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("source_label_rules.id"), nullable=False
+    # Empty once the rule is deleted; the config snapshot keeps its label
+    rule_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("source_label_rules.id"), nullable=True
     )
     config_snapshot_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
     priority: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

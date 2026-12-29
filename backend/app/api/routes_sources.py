@@ -4,18 +4,19 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import UTC
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, model_validator
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.transfers import create_transfer_adapter
-from app.database.models import TransferInstance
-from app.database.repositories import LabelRuleRepository, SourceRepository
+from app.database.models import EligibilityCheck, Job, SourceItem, TransferInstance
+from app.database.repositories import JobRepository, LabelRuleRepository, SourceRepository
 from app.database.session import SessionDep
-from app.domain.models import JobStatus
+from app.domain.models import FINISHED_STATUSES, JobStatus
 from app.services.source_fetch import (
     effective_fingerprint,
     fetch_to_dict,
@@ -293,16 +294,14 @@ async def delete_source(
     obj = await repo.get(source_id)
     transfer_id = obj.default_transfer_id if obj else None
     # Items (and their jobs) reference label rules, so they must go first
-    from sqlalchemy import func, select
-
-    from app.database.models import Job, SourceItem
+    from sqlalchemy import func
 
     unfinished = await session.scalar(
         select(func.count(Job.id))
         .join(SourceItem)
         .where(
             SourceItem.source_id == source_id,
-            Job.status.not_in([JobStatus.COMPLETED, JobStatus.SKIPPED, JobStatus.CANCELLED]),
+            Job.status.not_in(FINISHED_STATUSES),
         )
     )
     if unfinished:
@@ -420,8 +419,6 @@ async def scan_source(
 
         asyncio.create_task(request.app.state.supervisor.trigger_scan(source_id))
     else:
-        from datetime import datetime
-
         await repo.update(source_id, last_scan_at=datetime.now(UTC))
         await session.commit()
 
@@ -503,12 +500,42 @@ async def update_label(
 async def delete_label(
     source_id: str,
     rule_id: str,
+    request: Request,
     session: SessionDep,
 ):
-    """Delete a tag rule."""
-    repo = LabelRuleRepository(session)
-    await repo.delete(rule_id)
+    """Delete a tag rule and cancel its unfinished jobs. All its jobs are kept as history."""
+    job_repo = JobRepository(session)
+    unfinished = (
+        await session.scalars(
+            select(Job).where(Job.rule_id == rule_id, Job.status.not_in(FINISHED_STATUSES))
+        )
+    ).all()
+    for job in unfinished:
+        job.set_status(JobStatus.CANCELLED)
+        job.ended_at = datetime.now(UTC)
+        await job_repo.add_event(
+            job_id=job.id,
+            severity="info",
+            kind="job.cancelled",
+            message="Job cancelled: its tag was removed",
+        )
+    # Keep the rows, drop the link; updated_at would change by itself otherwise
+    await session.execute(
+        update(Job).where(Job.rule_id == rule_id).values(rule_id=None, updated_at=Job.updated_at)
+    )
+    await session.execute(
+        update(SourceItem)
+        .where(SourceItem.eligible_rule_id == rule_id)
+        .values(eligible_rule_id=None)
+    )
+    await session.execute(
+        update(EligibilityCheck).where(EligibilityCheck.rule_id == rule_id).values(rule_id=None)
+    )
+    await LabelRuleRepository(session).delete(rule_id)
     await session.commit()
+    if scheduler := getattr(request.app.state, "scheduler", None):
+        for job in unfinished:
+            scheduler.cancel_job(job.id)
 
 
 # ---------------------------------------------------------------------------

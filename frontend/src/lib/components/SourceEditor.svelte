@@ -14,6 +14,7 @@
   } from 'flowbite-svelte';
   import { sdk } from '$lib/api/client';
   import type { FetchConfig, SourceCreate, SourceResponse, LabelRuleResponse, LibraryResponse } from '$lib/api/gen';
+  import { STATUS_GROUPS } from '$lib/status';
   import TagRulesTable from './TagRulesTable.svelte';
 
   let {
@@ -74,6 +75,8 @@
   let fetchResult = $state<TestResult | null>(null); // transfer
   let busy = $state(false);
   let confirmOpen = $state(false);
+  let removeTagsOpen = $state(false);
+  let jobsToCancel = $state(0);
   let seenLabels = $state<string[]>([]);
   let tab = $state<'conn' | 'tags' | 'fetch'>('conn');
   // Tag edits are a draft; Save diffs them against savedTags and writes the changes.
@@ -162,10 +165,17 @@
     automatic_processing: t.automatic_processing,
   });
 
+  const removedTags = $derived(savedTags.filter((o) => !tags.some((t) => t.id === o.id)));
+
+  async function countUnfinished(rules: LabelRuleResponse[]) {
+    const status = [...STATUS_GROUPS.active, ...STATUS_GROUPS.failed].join(',');
+    const pages = await Promise.all(rules.map((r) => sdk.jobs.list({ rule_id: r.id, status, limit: 1 })));
+    return pages.reduce((n, p) => n + p.total, 0);
+  }
+
   // Writes tag changes; savedTags tracks progress so a retry after a failure redoes only what's left.
   async function syncTags(sourceId: string) {
-    const keep = new Set(tags.map((t) => t.id));
-    for (const old of savedTags.filter((t) => !keep.has(t.id))) {
+    for (const old of removedTags) {
       await sdk.sources.labels.delete({ source_id: sourceId, rule_id: old.id });
       savedTags = savedTags.filter((t) => t.id !== old.id);
     }
@@ -290,6 +300,22 @@
       error = 'Fill in the required fields marked *';
       return;
     }
+    busy = true;
+    error = '';
+    try {
+      jobsToCancel = await countUnfinished(removedTags);
+    } catch (err: any) {
+      error = err.message;
+      return;
+    } finally {
+      busy = false;
+    }
+    if (jobsToCancel) removeTagsOpen = true;
+    else await write();
+  }
+
+  async function write() {
+    removeTagsOpen = false;
     busy = true;
     error = '';
     try {
@@ -599,5 +625,16 @@
   <div class="mt-4 flex justify-end gap-2">
     <Button color="alternative" onclick={() => (confirmOpen = false)}>Cancel</Button>
     <Button color="red" onclick={remove}>Delete</Button>
+  </div>
+</Modal>
+
+<Modal bind:open={removeTagsOpen} title={removedTags.length === 1 ? 'Remove tag' : 'Remove tags'} size="xs">
+  <p>
+    Removing <strong>{removedTags.map((t) => t.label).join(', ')}</strong> cancels {jobsToCancel} unfinished
+    {jobsToCancel === 1 ? 'job' : 'jobs'}. Cancelled jobs stay in the job list.
+  </p>
+  <div class="mt-4 flex justify-end gap-2">
+    <Button color="alternative" onclick={() => (removeTagsOpen = false)}>Cancel</Button>
+    <Button color="red" onclick={write}>Remove and save</Button>
   </div>
 </Modal>

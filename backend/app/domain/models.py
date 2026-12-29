@@ -53,6 +53,9 @@ class JobStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+FINISHED_STATUSES = (JobStatus.COMPLETED, JobStatus.SKIPPED, JobStatus.CANCELLED)
+
+
 class JobStage(StrEnum):
     SOURCE_DOWNLOAD = "source_download"
     CHECK_LIBRARY = "check_library"

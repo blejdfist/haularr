@@ -118,6 +118,14 @@ export function reduce(state: DemoState, action: Action): DemoState {
       const list = rules(action.sourceId);
       const at = list.findIndex((r) => r.id === action.ruleId);
       if (at >= 0) list.splice(at, 1);
+      for (const item of next.items) if (item.eligible_rule_id === action.ruleId) item.eligible_rule_id = null;
+      for (const job of next.jobs.filter((j) => j.rule_id === action.ruleId)) {
+        job.rule_id = null;
+        if (['completed', 'skipped', 'cancelled'].includes(job.status)) continue;
+        job.status = 'cancelled';
+        job.reason = job.reason_detail = job.next_run_at = null;
+        job.ended_at = job.updated_at = new Date(action.now).toISOString();
+      }
       log(`Deleted tag rule ${action.ruleId} from source ${action.sourceId}`);
       break;
     }

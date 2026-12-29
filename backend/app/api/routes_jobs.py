@@ -33,7 +33,7 @@ _CANCELLABLE = (*_PAUSABLE, JobStatus.BLOCKED, JobStatus.PAUSED)
 class JobResponse(BaseModel):
     id: str
     source_item_id: str
-    rule_id: str
+    rule_id: str | None
     status: JobStatus
     stage: JobStage
     downloading: bool
@@ -129,6 +129,7 @@ async def list_jobs(
     ),
     stage: str | None = Query(None, description="Current stage, e.g. `download`."),
     source_id: str | None = Query(None),
+    rule_id: str | None = Query(None, description="Only jobs created by this tag rule."),
     sort: Literal["newest", "attention"] = Query(
         "newest", description="`attention` puts jobs needing action first."
     ),
@@ -141,6 +142,7 @@ async def list_jobs(
         status=[x for x in status.split(",") if x] if status else None,
         stage=stage,
         source_id=source_id,
+        rule_id=rule_id,
         offset=offset,
         limit=limit,
         sort=sort,
@@ -160,7 +162,7 @@ async def list_jobs(
                 **_job_to_dict(j, items.get(j.source_item_id)),
                 "title": items[j.source_item_id].title if j.source_item_id in items else None,
                 "source_name": _source_name(j, sources),
-                "label": tags.get(j.rule_id),
+                "label": tags.get(j.rule_id) or j.config_snapshot_json.get("label"),
                 "library_name": libs.get(j.config_snapshot_json.get("library_instance_id")),
             }
             for j in jobs
@@ -186,8 +188,8 @@ async def get_job(job_id: str, session: SessionDep):
     library = await session.get(LibraryInstance, library_id) if library_id else None
     result["library_name"] = library.name if library else None
     result["source_name"] = _source_name(obj, await _source_names(session))
-    rule = await session.get(SourceLabelRule, obj.rule_id)
-    result["label"] = rule.label if rule else None
+    rule = await session.get(SourceLabelRule, obj.rule_id) if obj.rule_id else None
+    result["label"] = rule.label if rule else obj.config_snapshot_json.get("label")
     result["stage_runs"] = [
         {
             "id": r.id,

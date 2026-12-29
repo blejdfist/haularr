@@ -233,3 +233,35 @@ async def test_delete_source_with_items_and_jobs(auth_client, settings):
     async with get_session_factory(settings)() as s:
         for m in (Job, SourceItem, SourceLabelRule):
             assert (await s.execute(select(m))).scalars().all() == []
+
+
+@pytest.mark.asyncio
+async def test_delete_tag_cancels_unfinished_jobs_and_keeps_history(auth_client, settings):
+    from app.database.models import EligibilityCheck, Job, SourceItem
+    from app.database.session import get_session_factory
+    from sqlalchemy import select
+
+    ids = await _seed(
+        auth_client, settings, [("a", "missing", True, False), ("b", "missing", True, False)]
+    )
+    source = (await auth_client.get("/api/v1/sources")).json()[0]
+    rule_id = source["label_rules"][0]["id"]
+    async with get_session_factory(settings)() as s:
+        for job in await s.scalars(select(Job)):
+            job.config_snapshot_json = {"label": "x"}
+            done = job.source_item_id == ids["b"]
+            job.status = "completed" if done else "needs_attention"
+        (await s.get_one(SourceItem, ids["a"])).eligible_rule_id = rule_id
+        s.add(EligibilityCheck(source_item_id=ids["a"], rule_id=rule_id, result="missing"))
+        await s.commit()
+    r = await auth_client.get(f"/api/v1/jobs?rule_id={rule_id}&status=needs_attention")
+    assert r.json()["total"] == 1
+
+    r = await auth_client.delete(f"/api/v1/sources/{source['id']}/labels/{rule_id}")
+
+    assert r.status_code == 204
+    jobs = {j["source_item_id"]: j for j in (await auth_client.get("/api/v1/jobs")).json()["items"]}
+    assert jobs[ids["a"]]["status"] == "cancelled"
+    assert jobs[ids["a"]]["ended_at"]
+    assert jobs[ids["b"]]["status"] == "completed"
+    assert {(j["rule_id"], j["label"]) for j in jobs.values()} == {(None, "x")}
