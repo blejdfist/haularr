@@ -86,3 +86,29 @@ async def test_import_is_confirmed_by_the_submitted_episodes_only():
     operation = await adapter.submit_import([file])
     pack = MediaMatch(media_type=MediaType.SERIES, catalog_id=42, episode_ids=[1, 2, 3])
     assert (await adapter.reconcile_import(operation, pack)).success
+
+
+@pytest.mark.asyncio
+@respx.mock
+@pytest.mark.parametrize(
+    ("folder", "rejections"),
+    [
+        ("Lukewarm.Soup.S01-S03.1080p", ["Not an upgrade"]),
+        ("Lukewarm.Soup.S01.1080p", ["Unexpected episode", "Not an upgrade"]),
+    ],
+)
+async def test_multi_season_folder_name_is_left_out_of_the_verdict(folder, rejections):
+    url = "http://sonarr:8989/api/v3/manualimport"
+    path = f"/downloads/{folder}/a.mkv"
+    by_folder = [{"reason": "Unexpected episode"}, {"reason": "Not an upgrade"}]
+    by_file = [{"reason": "Not an upgrade"}]
+    respx.get(url, params={"folder": f"/downloads/{folder}"}).respond(
+        json=[{"path": path, "series": {"id": 42}, "rejections": by_folder}]
+    )
+    respx.get(url, params={"folder": path}).respond(
+        json=[{"path": path, "series": {"id": 42}, "rejections": by_file}]
+    )
+    inspection = await SonarrAdapter("lib", "http://sonarr:8989", "key").inspect_import(
+        f"/downloads/{folder}", MediaMatch(media_type=MediaType.SERIES, catalog_id=42)
+    )
+    assert inspection.candidates[0].rejection_reasons == rejections

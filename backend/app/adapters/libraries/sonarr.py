@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 import re
 from datetime import UTC, datetime
+from pathlib import PurePath
 from typing import Any
 
 import httpx
@@ -51,6 +52,10 @@ def season_range(release_name: str) -> list[int]:
                 return list(range(seasons[0], seasons[1] + 1))
             return seasons
     return []
+
+
+def is_multi_season(release_name: str) -> bool:
+    return len(season_range(release_name)) > 1
 
 
 class SonarrAdapter:
@@ -196,6 +201,8 @@ class SonarrAdapter:
             # folder only: with seriesId (and no downloadId) Sonarr ignores folder and
             # scans the series' library folder instead (500 if it doesn't exist yet).
             candidates_raw = await self._get("/manualimport", folder=ready_path)
+            if is_multi_season(PurePath(ready_path).name):
+                candidates_raw = await self._recheck_rejected(candidates_raw)
         except Exception as exc:
             logger.error("Sonarr inspect_import failed: %s", exc)
             return ImportInspection(all_rejected=True)
@@ -231,6 +238,17 @@ class SonarrAdapter:
 
         all_rejected = all(bool(c.rejection_reasons) for c in candidates) if candidates else True
         return ImportInspection(candidates=candidates, all_rejected=all_rejected)
+
+    async def _recheck_rejected(self, items: list[dict]) -> list[dict]:
+        """Ask again about each rejected file by its own path, which leaves out the folder name:
+        v4 reads "S01-S08" as season 1 and rejects every later season."""
+        checked = []
+        for item in items:
+            if item.get("rejections"):
+                checked += await self._get("/manualimport", folder=item["path"])
+            else:
+                checked.append(item)
+        return checked
 
     async def submit_import(
         self, selected_candidates: list, *, download_id: str | None = None
