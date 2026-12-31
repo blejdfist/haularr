@@ -31,7 +31,13 @@ from app.database.repositories import (
 from app.database.session import get_session_factory
 from app.domain.models import EligibilityStatus, JobStage, JobStatus, OnboardingState, Reason
 from app.logging_buffer import named
-from app.services.jobs import create_job, item_complete, update_download
+from app.services.jobs import (
+    create_job,
+    downloaded_again,
+    item_complete,
+    reopen_job,
+    update_download,
+)
 from app.settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -305,11 +311,29 @@ class DiscoveryService:
 
             # Any job (running, finished, cancelled) owns the item; the library is asked by its
             # check_library stage, not here.
-            has_job = await session.execute(
-                select(Job.id).where(Job.source_item_id == item.id).limit(1)
+            # The exception: a torrent that downloads again reopens its completed job.
+            last_job = await session.scalar(
+                select(Job)
+                .where(Job.source_item_id == item.id)
+                .order_by(Job.created_at.desc())
+                .limit(1)
             )
+            if (
+                last_job
+                and last_job.status == JobStatus.COMPLETED
+                and not progress_only
+                and await downloaded_again(session, last_job, item, item_dto.files)
+            ):
+                await reopen_job(
+                    session,
+                    last_job,
+                    item,
+                    kind="job.reopened",
+                    message="The seedbox downloaded more files",
+                )
+                counts["queued"] += 1
             # New complete items get their job on a full scan, not on a download-progress tick.
-            if has_job.first() is not None or (item_complete(item) and progress_only):
+            if last_job or (item_complete(item) and progress_only):
                 await session.commit()
                 return
 

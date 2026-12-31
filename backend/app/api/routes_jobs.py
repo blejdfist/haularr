@@ -20,8 +20,7 @@ from app.database.models import (
 from app.database.repositories import JobRepository
 from app.database.session import SessionDep
 from app.domain.models import JobStage, JobStatus, Reason
-from app.jobs.stages.base import Stage
-from app.services.jobs import make_ready
+from app.services.jobs import make_ready, reopen_job
 
 router = APIRouter(tags=["jobs"])
 
@@ -299,41 +298,14 @@ async def retry_job(job_id: str, session: SessionDep):
 )
 async def restart_job(job_id: str, session: SessionDep):
     """Run the job again from the first stage, e.g. after its files were deleted."""
-    from sqlalchemy import delete, update
-
-    from app.database.models import JobFile, StageRun
-    from app.domain.pipeline import build_pipeline
-    from app.services.jobs import initial_stage, start_download_run
-
     repo = JobRepository(session)
     job = await _get_job(repo, job_id)
     await _require_on_source(repo, job)
     item = await session.get(SourceItem, job.source_item_id)
-    stages = build_pipeline(job.config_snapshot_json.get("library_instance_id"))
-    job.config_snapshot_json = {**job.config_snapshot_json, "stages": stages}
-    job.stage = initial_stage(item, stages)
-    make_ready(job)
-    job.attempts = 0
-    job.ended_at = job.worker_token = None
-    job.download_bytes_done = 0
-    await session.execute(
-        delete(JobFile).where(JobFile.job_id == job_id)
-    )  # transfer lists them again; files still on disk are not fetched again
-    # Runs left open (e.g. the seedbox download) belong to the old pass.
-    await session.execute(
-        update(StageRun)
-        .where(StageRun.job_id == job_id, StageRun.status == Stage.Status.RUNNING)
-        .values(
-            status=Stage.Status.FAILED,
-            reason=Reason.INTERRUPTED,
-            reason_detail="Job restarted by user",
-        )
-    )
-    if job.stage == JobStage.SOURCE_DOWNLOAD:
-        await start_download_run(session, job_id)
-    await repo.add_event(
-        job_id=job_id,
-        severity="info",
+    await reopen_job(
+        session,
+        job,
+        item,
         kind="job.restart",
         message="Job restarted from the beginning by user",
     )

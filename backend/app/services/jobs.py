@@ -13,10 +13,10 @@ import logging
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database.models import Job, SourceItem, SourceLabelRule, StageRun
+from app.database.models import Job, JobFile, SourceItem, SourceLabelRule, StageRun
 from app.database.repositories import JobRepository, SourceRepository
 from app.domain.models import JobStage, JobStatus, Reason, RemoteFileDTO, SourceStatus
 from app.domain.pipeline import build_pipeline
@@ -116,6 +116,49 @@ async def create_job(
     )
     logger.info("Created job %s (label=%s, stage=%s)", named(item.title, job.id), rule.label, stage)
     return job
+
+
+async def reopen_job(
+    session: AsyncSession, job: Job, item: SourceItem | None, *, kind: str, message: str
+) -> None:
+    """Send a job back to the first stage."""
+    stages = build_pipeline(job.config_snapshot_json.get("library_instance_id"))
+    job.config_snapshot_json = {**job.config_snapshot_json, "stages": stages}
+    job.stage = initial_stage(item, stages)
+    make_ready(job)
+    job.attempts = 0
+    job.ended_at = job.worker_token = None
+    job.download_bytes_done = 0
+    await session.execute(
+        delete(JobFile).where(JobFile.job_id == job.id)
+    )  # transfer lists them again; files still on disk are not fetched again
+    # Runs left open (e.g. the seedbox download) belong to the old pass.
+    await session.execute(
+        update(StageRun)
+        .where(StageRun.job_id == job.id, StageRun.status == Stage.Status.RUNNING)
+        .values(
+            status=Stage.Status.FAILED,
+            reason=Reason.INTERRUPTED,
+            reason_detail=message,
+        )
+    )
+    if job.stage == JobStage.SOURCE_DOWNLOAD:
+        await start_download_run(session, job.id)
+    await JobRepository(session).add_event(
+        job_id=job.id, severity="info", kind=kind, message=message
+    )
+
+
+async def downloaded_again(
+    session: AsyncSession, job: Job, item: SourceItem, files: list[RemoteFileDTO] | None
+) -> bool:
+    """Whether a completed job's torrent went back to downloading, e.g. for files selected later."""
+    if (item.remote_metadata_json or {}).get("downloading"):
+        return True
+    # It may have started and finished between two scans: more files are done than were fetched.
+    fetched = await session.scalar(select(func.count()).where(JobFile.job_id == job.id))
+    finished = sum(1 for f in files or [] if f.size_bytes and f.done_bytes == f.size_bytes)
+    return finished > (fetched or 0)
 
 
 async def update_download(

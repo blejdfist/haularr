@@ -178,6 +178,8 @@ class DelugeAdapter:
             infohash=torrent_id.lower(),
             metadata={
                 "complete": finished,
+                # The status can't tell: a recheck is active too
+                "downloading": data.get("state") == "Downloading",
                 "completed_bytes": data.get("total_done") or 0,
                 "down_rate": data.get("download_payload_rate") or 0,
                 "message": "" if message == "OK" else message,

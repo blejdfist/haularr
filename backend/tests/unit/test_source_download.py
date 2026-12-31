@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import UTC
+from datetime import UTC, datetime
 
 import pytest
-from app.database.models import Job, LibraryInstance, SourceItem, StageRun
+from app.database.models import Job, JobFile, LibraryInstance, SourceItem, StageRun
 from app.database.repositories import LabelRuleRepository, SourceRepository
 from app.database.session import get_session_factory
 from app.domain.models import JobStatus, Reason, RemoteFileDTO, SourceItemDTO, SourceStatus
@@ -253,6 +253,51 @@ async def test_restart_incomplete_item_goes_back_to_downloading(seedbox, setting
             .all()
         )
     assert [r.stage for r in runs] == ["source_download"]
+
+
+async def _completed_job(fake, scan, settings) -> None:
+    """A job that fetched the torrent's only selected file."""
+    fake.items = [_dto(status=SourceStatus.COMPLETED, complete=True)]
+    await scan()
+    async with get_session_factory(settings)() as session:
+        job = (await session.execute(select(Job))).scalar_one()
+        job.set_status(JobStatus.COMPLETED)
+        job.ended_at = datetime.now(UTC)
+        session.add(JobFile(job_id=job.id, remote_relpath="E01.mkv", size_bytes=400))
+        await session.commit()
+
+
+async def test_completed_job_reopens_when_its_torrent_downloads_again(seedbox, settings):
+    fake, scan, _ = seedbox
+    await _completed_job(fake, scan, settings)
+
+    fake.items = [_dto()]  # a recheck: active, but not downloading
+    await scan()
+    [job] = await _jobs(settings)
+    assert job.status == "completed"
+
+    fake.items[0].metadata["downloading"] = True
+    await scan()
+    [job] = await _jobs(settings)
+    assert (job.stage, job.status) == ("source_download", "blocked")
+    assert job.ended_at is None
+
+
+async def test_completed_job_reopens_when_more_files_finished_between_scans(seedbox, settings):
+    fake, scan, _ = seedbox
+    await _completed_job(fake, scan, settings)
+
+    first = RemoteFileDTO(relative_path="E01.mkv", size_bytes=400, done_bytes=400)
+    second = RemoteFileDTO(relative_path="E02.mkv", size_bytes=500, done_bytes=0)
+    fake.items[0].files = [first, second]
+    await scan()
+    [job] = await _jobs(settings)
+    assert job.status == "completed"
+
+    second.done_bytes = 500
+    await scan()
+    [job] = await _jobs(settings)
+    assert (job.stage, job.status) == ("check_library", "queued")
 
 
 async def test_complete_on_first_sight_queues_at_check_library(seedbox, settings):
