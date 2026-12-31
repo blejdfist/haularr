@@ -196,3 +196,21 @@ def publish_item(
 
     logger.info("Published %s", result.published_path)
     return result
+
+
+@runner.task(pool=pools.background)
+def unpublish_item(
+    published: Path, item: Path, rename: Callable[[Path, Path], bool] = _rename
+) -> Generator[tuple[int, int]]:
+    """Move a published item back to the in-progress folder. Files still there are kept."""
+    if not published.exists() or (item.exists() and published.samefile(item)):
+        return
+    files = sorted(published.rglob("*")) if _is_folder(published) else [published]
+    files = [f for f in files if not _is_folder(f)]
+    done, total = 0, _size(published)
+    for f in files:
+        dest = item / f.relative_to(published)
+        if not os.path.lexists(dest):
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            done = yield from _move(f, dest, done, total, rename)
+    _discard(published)

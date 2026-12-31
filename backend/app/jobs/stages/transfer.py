@@ -20,6 +20,7 @@ from app.database.models import (
     SourceInstance,
     SourceItem,
     SourceLabelRule,
+    StageRun,
     TransferInstance,
 )
 from app.database.repositories import (
@@ -29,11 +30,18 @@ from app.database.repositories import (
     TransferRepository,
 )
 from app.database.session import get_session_factory
-from app.domain.models import Reason, RemoteFileDTO, SourceItemDTO, SourceStatus, TransferStatus
+from app.domain.models import (
+    JobStage,
+    Reason,
+    RemoteFileDTO,
+    SourceItemDTO,
+    SourceStatus,
+    TransferStatus,
+)
 from app.jobs.stages.base import Stage, StageResult
-from app.jobs.stages.helpers import temporary_dir
+from app.jobs.stages.helpers import completed_dir, downloaded_item_path, temporary_dir
 from app.processing.cleanup import sanitize_dirname
-from app.processing.publication import long_path
+from app.processing.publication import long_path, plain_path, unpublish_item
 from app.security import decrypt_secret, get_or_create_master_key
 from app.settings import Settings
 from app.task_runner import pools
@@ -81,6 +89,7 @@ class TransferStage(Stage):
                 return StageResult(Stage.Status.BLOCKED, Reason.NOT_CONFIGURED, str(exc))
             if waiting:
                 return StageResult(Stage.Status.FAILED, Reason.SOURCE_NOT_READY, waiting)
+        await self.take_back_published()
         await self.list_files()
         if failure := await self.download_all():
             return failure
@@ -236,6 +245,23 @@ class TransferStage(Stage):
         if missing > 0:
             return f"{missing} of {len(self.manifest)} files not yet visible on transfer endpoint"
         return None
+
+    async def take_back_published(self) -> None:
+        """After a restart, move what this job published back to the in-progress folder, so
+        its files are not downloaded again and the later stages find them there."""
+        item = downloaded_item_path(self.job)
+        published = long_path(completed_dir(self.job)) / item.name
+        async with get_session_factory(self.settings)() as session:
+            moves = await session.scalars(
+                select(StageRun.progress_json).where(
+                    StageRun.job_id == self.job.id,
+                    StageRun.stage == JobStage.MOVE,
+                    StageRun.status == Stage.Status.SUCCEEDED,
+                )
+            )
+            ours = plain_path(published) in {(m or {}).get("published_path") for m in moves}
+        if ours:
+            await unpublish_item(published, item)
 
     async def list_files(self) -> None:
         """One job_files row per manifest file up front, so every expected file shows

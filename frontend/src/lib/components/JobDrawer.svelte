@@ -305,7 +305,7 @@
             size="xs"
             color="alternative"
             disabled={busy}
-            title="Run every stage again from the start and download the files again"
+            title="Run every stage again from the start. Files still on disk are not downloaded again."
             onclick={() => act((job_id) => sdk.jobs.restart({ job_id }))}>Restart</Button
           >
         {/if}

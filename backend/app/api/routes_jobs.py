@@ -318,7 +318,7 @@ async def restart_job(job_id: str, session: SessionDep):
     job.download_bytes_done = 0
     await session.execute(
         delete(JobFile).where(JobFile.job_id == job_id)
-    )  # re-download from scratch
+    )  # transfer lists them again; files still on disk are not fetched again
     # Runs left open (e.g. the seedbox download) belong to the old pass.
     await session.execute(
         update(StageRun)
