@@ -167,7 +167,7 @@ async def test_completion_moves_job_to_check_library(seedbox, settings):
     assert run.status == "succeeded" and run.ended_at is not None
 
 
-async def test_paused_incomplete_torrent_stays_downloading(seedbox, settings):
+async def test_paused_incomplete_torrent_shows_as_paused(seedbox, settings):
     fake, scan, _ = seedbox
     fake.items = [_dto()]
     await scan()
@@ -175,7 +175,13 @@ async def test_paused_incomplete_torrent_stays_downloading(seedbox, settings):
     await scan()
 
     [job] = await _jobs(settings)
-    assert (job.stage, job.status) == ("source_download", "blocked")
+    assert (job.stage, job.status, job.reason) == ("source_download", "blocked", "source_paused")
+    assert (await _download_run(settings, job.id)).progress_json["bps"] == 0
+
+    fake.items = [_dto()]
+    await scan()
+    [job] = await _jobs(settings)
+    assert job.downloading
 
 
 async def test_failed_scan_leaves_downloading_jobs_alone(seedbox, settings):

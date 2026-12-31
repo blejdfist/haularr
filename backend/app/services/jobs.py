@@ -2,9 +2,9 @@
 
 A job exists from the first scan that sees a tagged torrent. While the torrent
 downloads on the seedbox the job sits in ``source_download``, ``blocked`` on
-``source_not_ready``; no worker runs it. Discovery writes the torrent's progress
-into that stage's run on every scan and moves the job to ``check_library``
-once the seedbox is done.
+``source_not_ready``, or ``source_paused`` when paused there; no worker runs it.
+Discovery writes the torrent's progress into that stage's run on every scan and
+moves the job to ``check_library`` once the seedbox is done.
 """
 
 from __future__ import annotations
@@ -177,11 +177,12 @@ async def update_download(
         await start_download_run(session, job.id)
         return await update_download(session, job, item, files)
 
+    paused = item.source_status == SourceStatus.STOPPED
     meta: dict[str, Any] = item.remote_metadata_json or {}
     progress: dict[str, Any] = {
         "bytes_done": int(meta.get("completed_bytes", 0)),
         "bytes_total": item.size_bytes,
-        "bps": int(meta.get("down_rate", 0)),
+        "bps": 0 if paused else int(meta.get("down_rate", 0)),
         "message": meta.get("message", ""),
     }
     if files is not None:
@@ -203,4 +204,7 @@ async def update_download(
             stage=JobStage.SOURCE_DOWNLOAD,
             message="Download on the seedbox finished",
         )
+    else:
+        reason = Reason.SOURCE_PAUSED if paused else Reason.SOURCE_NOT_READY
+        job.set_status(JobStatus.BLOCKED, reason)
     await session.flush()

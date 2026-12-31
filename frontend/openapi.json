@@ -4437,6 +4437,7 @@
         "type": "string",
         "enum": [
           "source_not_ready",
+          "source_paused",
           "not_in_library",
           "already_in_library",
           "approval",

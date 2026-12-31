@@ -72,6 +72,7 @@ class Reason(StrEnum):
     """Why a stage or job is not simply getting on with it; shown in the UI."""
 
     SOURCE_NOT_READY = "source_not_ready"
+    SOURCE_PAUSED = "source_paused"
     NOT_IN_LIBRARY = "not_in_library"
     ALREADY_IN_LIBRARY = "already_in_library"
     APPROVAL = "approval"

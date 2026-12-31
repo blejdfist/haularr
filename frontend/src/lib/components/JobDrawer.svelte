@@ -166,12 +166,13 @@
   <ul class="space-y-2.5 text-sm">
     {#each PHASES.find((p) => p.key === s.key)?.stages ?? [] as st (st)}
       {@const r = runs.get(st)}
-      {@const kind = r
-        ? runIcon(r.status)
-        : st !== job.stage
-          ? 'pending'
-          : s.state === 'waiting'
-            ? 'warning'
+      <!-- A waiting job's run can still be open, e.g. a download paused on the seedbox. -->
+      {@const kind = st === job.stage && s.state === 'waiting'
+        ? 'warning'
+        : r
+          ? runIcon(r.status)
+          : st !== job.stage
+            ? 'pending'
             : s.state === 'active' || s.state === 'queued'
               ? 'queued'
               : 'pending'}
