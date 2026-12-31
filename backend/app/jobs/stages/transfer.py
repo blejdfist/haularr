@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from app.adapters import sources, transfers
 from app.adapters.transfers.sftp import HostKeyChanged
@@ -52,9 +52,7 @@ class TransferStage(Stage):
         self.transfer: TransferInstance
         self.manifest: list[RemoteFileDTO] = []  # the files the source says the item has
         self.file_ids: dict[str, str] = {}  # remote path -> job_files row
-        self.bytes_done = 0  # of the files finished so far
         self.adapter: Any  # the transfer adapter, while files download
-        self.active: dict[str, int] = {}  # job_files row -> bytes of a file in transfer
 
     @property
     def total_bytes(self) -> int:
@@ -260,7 +258,7 @@ class TransferStage(Stage):
                     row.bytes_received = 0
                 row.size_bytes = file.size_bytes
             await session.flush()
-            self.file_ids = {rel: row.id for rel, row in rows.items()}
+            self.file_ids = {f.relative_path: rows[f.relative_path].id for f in self.manifest}
             await JobRepository(session).update(self.job.id, download_bytes_total=self.total_bytes)
             await session.commit()
 
@@ -301,12 +299,8 @@ class TransferStage(Stage):
         # Finished by an earlier attempt (e.g. one that crashed afterwards): don't fetch again.
         if path.exists() and path.stat().st_size == file.size_bytes:
             logger.info("Already downloaded: %s", file.relative_path)
-        else:
-            try:
-                if failure := await self.fetch_file(file, path):
-                    return failure
-            finally:
-                self.active.pop(self.file_ids[file.relative_path], None)
+        elif failure := await self.fetch_file(file, path):
+            return failure
         await self.record_file(file, local_rel)
         return None
 
@@ -331,10 +325,7 @@ class TransferStage(Stage):
         )
 
         async def on_progress(progress: tuple[int, int]) -> None:
-            received = progress[0]
-            self.active[file_id] = received
-            total = self.bytes_done + sum(self.active.values())
-            await self.set_download_bytes(total, file_id, received)
+            await self.set_file(file_id, bytes_received=progress[0])
 
         try:
             result = await self.adapter.transfer_file(
@@ -379,40 +370,24 @@ class TransferStage(Stage):
         return None
 
     async def record_file(self, file: RemoteFileDTO, local_rel: str) -> None:
-        """Mark a file downloaded (one row per file across retries) and count its bytes."""
-        self.bytes_done += file.size_bytes
-        async with get_session_factory(self.settings)() as session:
-            prev_id = self.file_ids.get(file.relative_path)
-            job_file = await session.get(JobFile, prev_id) if prev_id else None
-            if job_file is None:
-                job_file = JobFile(job_id=self.job.id, remote_relpath=file.relative_path)
-                session.add(job_file)
-            job_file.size_bytes = file.size_bytes
-            job_file.local_relpath = local_rel  # relative to the in-progress folder
-            job_file.bytes_received = file.size_bytes
-            job_file.transfer_status = TransferStatus.COMPLETED
-            job_file.verified_at = datetime.now(UTC)
-            await JobRepository(session).update(self.job.id, download_bytes_done=self.bytes_done)
-            await session.commit()
-        # Separate session after commit: a second writer inside the first one locks SQLite.
-        await self.report(
-            {
-                "file": file.relative_path,
-                "bytes_done": self.bytes_done,
-                "bytes_total": self.total_bytes,
-            }
+        """Mark a file downloaded."""
+        await self.set_file(
+            self.file_ids[file.relative_path],
+            local_relpath=local_rel,  # relative to the in-progress folder
+            bytes_received=file.size_bytes,
+            transfer_status=TransferStatus.COMPLETED,
+            verified_at=datetime.now(UTC),
         )
-
-    async def set_download_bytes(self, n: int, file_id: str, file_bytes: int) -> None:
-        """Progress of the job and of the file being transferred, in one write."""
-        async with get_session_factory(self.settings)() as session:
-            await JobRepository(session).update(self.job.id, download_bytes_done=n)
-            await session.execute(
-                update(JobFile).where(JobFile.id == file_id).values(bytes_received=file_bytes)
-            )
-            await session.commit()
+        await self.report({"file": file.relative_path})
 
     async def set_file(self, file_id: str, **values: Any) -> None:
+        """Update a file and, from all its files, the job's download progress."""
+        received = select(func.sum(JobFile.bytes_received)).where(
+            JobFile.id.in_(self.file_ids.values())
+        )
         async with get_session_factory(self.settings)() as session:
             await session.execute(update(JobFile).where(JobFile.id == file_id).values(**values))
+            await JobRepository(session).update(
+                self.job.id, download_bytes_done=received.scalar_subquery()
+            )
             await session.commit()
