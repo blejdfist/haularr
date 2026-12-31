@@ -246,6 +246,7 @@ class ImportOperation(BaseModel):
     submitted_at: datetime
     candidates: list[str] = Field(default_factory=list)
     media_ids: list[int] = Field(default_factory=list)  # movie/series each candidate went to
+    episode_ids: list[int] = Field(default_factory=list)
 
 
 class ImportOutcome(BaseModel):

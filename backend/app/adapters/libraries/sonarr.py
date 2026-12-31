@@ -13,6 +13,7 @@ Important:
 from __future__ import annotations
 
 import logging
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -31,6 +32,25 @@ from app.domain.models import (
 logger = logging.getLogger(__name__)
 
 API_PREFIX = "/api/v3"
+
+# Tried in order: a list of seasons also looks like a range
+_SEASON_FORMATS = [
+    r"\bS\d{1,2}([ .-]+S\d{1,2}){2,}\b",  # S01.S02.S04
+    r"\bS\d{1,2}[ .-]+S\d{1,2}\b",  # S01-S08
+    r"\bS\d{1,2}[ .]*-[ .]*\d{1,2}\b",  # S01-08
+    r"\bSeason[ .]*\d{1,2}[ .]*-[ .]*\d{1,2}\b",  # Season 1-8
+]
+
+
+def season_range(release_name: str) -> list[int]:
+    """The seasons a multi-season release name covers; empty when it can't be read."""
+    for pattern in _SEASON_FORMATS:
+        if found := re.search(pattern, release_name, re.IGNORECASE):
+            seasons = [int(n) for n in re.findall(r"\d+", found.group())]
+            if len(seasons) == 2:
+                return list(range(seasons[0], seasons[1] + 1))
+            return seasons
+    return []
 
 
 class SonarrAdapter:
@@ -97,6 +117,11 @@ class SonarrAdapter:
         """
         try:
             data = await self._get("/parse", title=release_name)
+            info = data.get("parsedEpisodeInfo") or {}
+            if data.get("series") and info.get("isMultiSeason"):
+                data["episodes"] = await self._multi_season_episodes(
+                    info["seriesTitle"], season_range(release_name)
+                )
         except Exception as exc:
             logger.debug("Sonarr parse failed for %r: %s", release_name, exc)
             return MediaMatch(
@@ -133,6 +158,17 @@ class SonarrAdapter:
             confidence=0.9 if episode_ids else 0.6,
             ambiguous=len(episode_ids) == 0 and bool(series_data.get("id")),
         )
+
+    async def _multi_season_episodes(self, title: str, seasons: list[int]) -> list[dict]:
+        """Sonarr v4 returns only the first season's episodes of a multi-season release, so ask
+        for each season. Empty when one has no episodes: the release then needs review."""
+        episodes = []
+        for season in seasons:
+            data = await self._get("/parse", title=f"{title} S{season:02}")
+            if not data.get("episodes"):
+                return []
+            episodes += data["episodes"]
+        return episodes
 
     async def inspect_library(self, match: MediaMatch) -> LibraryInventory:
         """Derive library state from the /parse episode records (no HTTP)."""
@@ -237,6 +273,7 @@ class SonarrAdapter:
             submitted_at=datetime.now(UTC),
             candidates=[c.absolute_path for c in selected_candidates],
             media_ids=sorted({c.media_id for c in selected_candidates if c.media_id}),
+            episode_ids=sorted({e for c in selected_candidates for e in c.episode_ids}),
         )
 
     async def reconcile_import(
@@ -257,9 +294,10 @@ class SonarrAdapter:
         cmd_status = cmd.get("status", "unknown")
         if cmd_status == "completed":
             # A completed ManualImport can still have imported nothing: check the episodes.
+            # Only the submitted ones: a pack may lack some that the library is missing too.
             episodes = (
-                await self._get("/episode", episodeIds=match.episode_ids)
-                if match.episode_ids
+                await self._get("/episode", episodeIds=operation.episode_ids)
+                if operation.episode_ids
                 else []
             )
             missing = [e["id"] for e in episodes if not e.get("hasFile")]
