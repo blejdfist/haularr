@@ -11,7 +11,7 @@
     "test:watch": "vitest",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
-    "gen:api": "openapi-ts",
+    "gen:api": "svelte-kit sync && openapi-ts",
     "gen:spec": "cd .. && uv run --no-sync python -m app.openapi && cd frontend && pnpm gen:api",
     "predev": "pnpm gen:api",
     "build:demo": "vite build --mode demo",
