@@ -217,7 +217,7 @@ async def test_radarr_reconcile_without_match_checks_each_imported_movie():
         "/api/v3/movie/2": {"hasFile": False},
     }
 
-    async def get(self, url, params=None):
+    async def get(self, url, params=None, **_):
         return _resp(replies[url])
 
     with patch("httpx.AsyncClient.get", get):

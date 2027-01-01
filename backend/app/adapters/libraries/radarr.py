@@ -30,6 +30,8 @@ from app.domain.models import (
 logger = logging.getLogger(__name__)
 
 API_PREFIX = "/api/v3"
+# The arr opens every file in the folder before it answers; a large pack takes minutes.
+SCAN_TIMEOUT = httpx.Timeout(600.0, connect=30.0)
 
 
 class RadarrAdapter:
@@ -57,9 +59,9 @@ class RadarrAdapter:
             timeout=httpx.Timeout(30.0),
         )
 
-    async def _get(self, path: str, **params: Any) -> Any:
+    async def _get(self, path: str, timeout: float | httpx.Timeout = 30, **params: Any) -> Any:
         async with self._make_client() as client:
-            resp = await client.get(f"{API_PREFIX}{path}", params=params)
+            resp = await client.get(f"{API_PREFIX}{path}", params=params, timeout=timeout)
             resp.raise_for_status()
             return resp.json()
 
@@ -148,12 +150,8 @@ class RadarrAdapter:
         No catalog_id (the user skipped the library check, e.g. a multi-movie pack): each
         file goes to whatever Radarr matched it to, and files it couldn't match are rejected.
         """
-        try:
-            # folder only: with movieId Radarr ignores folder and scans the movie's library folder.
-            candidates_raw = await self._get("/manualimport", folder=ready_path)
-        except Exception as exc:
-            logger.error("Radarr inspect_import failed: %s", exc)
-            return ImportInspection(all_rejected=True)
+        # folder only: with movieId Radarr ignores folder and scans the movie's library folder.
+        candidates_raw = await self._get("/manualimport", SCAN_TIMEOUT, folder=ready_path)
 
         candidates = []
         for item in candidates_raw or []:
@@ -193,7 +191,7 @@ class RadarrAdapter:
         # path for it. This lookup is then empty or fails, so import without the link.
         if download_id:
             try:
-                linked = await self._get("/manualimport", downloadId=download_id)
+                linked = await self._get("/manualimport", SCAN_TIMEOUT, downloadId=download_id)
             except httpx.HTTPStatusError:
                 linked = None
             if not linked:

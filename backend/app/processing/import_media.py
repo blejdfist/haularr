@@ -55,7 +55,7 @@ async def run_import_stage(
     try:
         inspection = await library_adapter.inspect_import(ready_path, match)
     except Exception as e:
-        result.error = f"Inspect failed: {e}"
+        result.error = f"Inspect failed: {str(e) or type(e).__name__}"
         return result
 
     # Separate accepted and rejected candidates
@@ -83,7 +83,7 @@ async def run_import_stage(
     try:
         operation = await library_adapter.submit_import(accepted, download_id=download_id)
     except Exception as e:
-        result.error = f"Submit failed: {e}"
+        result.error = f"Submit failed: {str(e) or type(e).__name__}"
         return result
 
     # Step 3: Reconcile. The Arr command is queued at first; wait for it here, since a

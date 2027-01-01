@@ -33,6 +33,8 @@ from app.domain.models import (
 logger = logging.getLogger(__name__)
 
 API_PREFIX = "/api/v3"
+# The arr opens every file in the folder before it answers; a large pack takes minutes.
+SCAN_TIMEOUT = httpx.Timeout(600.0, connect=30.0)
 
 # Tried in order: a list of seasons also looks like a range
 _SEASON_FORMATS = [
@@ -83,9 +85,9 @@ class SonarrAdapter:
             timeout=httpx.Timeout(30.0),
         )
 
-    async def _get(self, path: str, **params: Any) -> Any:
+    async def _get(self, path: str, timeout: float | httpx.Timeout = 30, **params: Any) -> Any:
         async with self._make_client() as client:
-            resp = await client.get(f"{API_PREFIX}{path}", params=params)
+            resp = await client.get(f"{API_PREFIX}{path}", params=params, timeout=timeout)
             resp.raise_for_status()
             return resp.json()
 
@@ -197,15 +199,11 @@ class SonarrAdapter:
         No catalog_id (the user skipped the library check, e.g. a multi-movie pack): each
         file goes to whatever Sonarr matched it to, and files it couldn't match are rejected.
         """
-        try:
-            # folder only: with seriesId (and no downloadId) Sonarr ignores folder and
-            # scans the series' library folder instead (500 if it doesn't exist yet).
-            candidates_raw = await self._get("/manualimport", folder=ready_path)
-            if is_multi_season(PurePath(ready_path).name):
-                candidates_raw = await self._recheck_rejected(candidates_raw)
-        except Exception as exc:
-            logger.error("Sonarr inspect_import failed: %s", exc)
-            return ImportInspection(all_rejected=True)
+        # folder only: with seriesId (and no downloadId) Sonarr ignores folder and
+        # scans the series' library folder instead (500 if it doesn't exist yet).
+        candidates_raw = await self._get("/manualimport", SCAN_TIMEOUT, folder=ready_path)
+        if is_multi_season(PurePath(ready_path).name):
+            candidates_raw = await self._recheck_rejected(candidates_raw)
 
         candidates = []
         for item in candidates_raw or []:
@@ -245,7 +243,7 @@ class SonarrAdapter:
         checked = []
         for item in items:
             if item.get("rejections"):
-                checked += await self._get("/manualimport", folder=item["path"])
+                checked += await self._get("/manualimport", SCAN_TIMEOUT, folder=item["path"])
             else:
                 checked.append(item)
         return checked
@@ -258,7 +256,7 @@ class SonarrAdapter:
         # path for it. This lookup is then empty or fails, so import without the link.
         if download_id:
             try:
-                linked = await self._get("/manualimport", downloadId=download_id)
+                linked = await self._get("/manualimport", SCAN_TIMEOUT, downloadId=download_id)
             except httpx.HTTPStatusError:
                 linked = None
             if not linked:

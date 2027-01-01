@@ -33,7 +33,9 @@ class InspectImportStage(Stage):
         try:
             inspection = await adapter.inspect_import(ready_path, match)
         except Exception as e:
-            return StageResult(Stage.Status.FAILED, Reason.ERROR, f"Library inspection failed: {e}")
+            error = str(e) or type(e).__name__  # a timeout has no message
+            detail = f"Library inspection failed: {error}"
+            return StageResult(Stage.Status.FAILED, Reason.ERROR, detail)
         await self.report_counts(inspection)
         if inspection.all_rejected:
             detail = self.rejection_summary(inspection, ready_path)
